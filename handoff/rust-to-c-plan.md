@@ -42,3 +42,13 @@ The UV-5R Mini can only be C (JieLi pi32v2, no Rust target; the SDK and BT contr
 - K6 is the most-used radio: regressions cost bench time; hence last and piecewise.
 - Losing Rust's compile-time safety in core paths: mitigated by step 4.
 - Rewrite time: weeks of thread work plus bench validation per radio.
+
+## Jeff's decisions (2026-12-07, his answers to the coordinator's questions)
+
+1. **Provenance:** write the C from scratch, based on facts (registers, timings, measured behaviour), not by translating anyone else's code. Keep any GPL-3 code (e.g. OpenRTX on the UV-380) in its own tree. Never link it into or copy it into `c/common` or the blowfang images.
+2. **Plan:** agreed as proposed above (C11, no big-bang, UV-21 first, K6 last).
+3. **K6:** no new features in Rust. When the K6 needs a new feature, use it as the chance to move that piece to a C core, step by step. So step 3 above now applies whenever a feature is needed, not only when a subsystem needs real work.
+
+### What changes for the review (Gemini)
+- Flag any C that looks translated from a GPL-3 source, and any GPL-3 file reachable from `c/common` or an image's build.
+- Flag new K6 behaviour added in Rust.
