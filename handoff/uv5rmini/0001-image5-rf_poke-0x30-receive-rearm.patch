@@ -1,0 +1,256 @@
+From 30ad1a82fc8e85c9110136b39e5c12b636422a7c Mon Sep 17 00:00:00 2001
+From: Jeffrey Baitis <baitisj@gmail.com>
+Date: Sun, 6 Dec 2026 22:47:40 -0800
+Subject: [PATCH] uv5rmini: system image 5, modules may re-arm receive (0x30 =
+ 0x0200, 0xBFF1) for fast sweeps
+
+The BK4829 takes a new frequency word only when receive is re-armed (fastq probe on the
+radio, 2026-12-07: 0x38/0x39 written alone are not heard at 1.5-30 ms). rf_poke lets a module
+write 0x30 with the two receive values only; idle and every transmit value stay refused, and
+rf_write's own filter is unchanged. SYS_BUILD 5.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ radios/uv5rmini/mod/mini_mod.h       | 10 +++--
+ radios/uv5rmini/system/emu_system.py | 56 ++++++++++++++--------------
+ radios/uv5rmini/system/main.c        |  2 +-
+ radios/uv5rmini/system/rf.c          | 10 ++++-
+ radios/uv5rmini/system/sys.h         |  2 +-
+ 5 files changed, 46 insertions(+), 34 deletions(-)
+
+diff --git a/radios/uv5rmini/mod/mini_mod.h b/radios/uv5rmini/mod/mini_mod.h
+index 9387de20..d9f1098b 100644
+--- a/radios/uv5rmini/mod/mini_mod.h
++++ b/radios/uv5rmini/mod/mini_mod.h
+@@ -11,7 +11,8 @@
+  * and hands mm_main the rest of the arena.
+  *
+  * Receive only: every register write goes through the image's driver, which refuses the
+- * chip's state, pins, power amplifier and power registers; api->tune is the way to move.
++ * chip's pins, power amplifier and power registers, and any state but receive; api->tune moves
++ * across bands, and from image 5 a module can retune within a band itself (fd_write below).
+  * A module that runs long calls api->poll often (it feeds the watchdog and looks at the
+  * cable and the power knob) and returns when poll says so. One that neither returns nor
+  * polls is ended by the watchdog after 4 s, and the image comes back up without it.
+@@ -42,8 +43,11 @@ typedef struct mm_api {
+        say          a line on the cable
+        ticks        uptime in 100 us ticks, 32 bits
+        fd_read      BK4829 register
+-       fd_write     0, or -1 for registers 0x30 0x33 0x36 0x37 and on a radio whose chip did not
+-                    give its ID (nothing is written then)
++       fd_write     0, or -1 for registers 0x33 0x36 0x37, for 0x30 with anything but 0x0200 or
++                    0xBFF1 (receive armed, receiving: system image 5 on; image 4 refuses every
++                    0x30 write), and on a radio whose chip did not give its ID (nothing written).
++                    A fast retune in a band: 0x38 low, 0x39 high (Hz / 10), then 0x30 = 0x0200
++                    and 0xBFF1; the level ramps from there as after any tune
+        delay_us     a wait by the timer; feeds the watchdog
+        tune         receive on hz, the band switch with it (wide only for now)
+        rx_hz        where the image listens again once the module returns
+diff --git a/radios/uv5rmini/system/emu_system.py b/radios/uv5rmini/system/emu_system.py
+index 5ad0b762..a1b8df6f 100644
+--- a/radios/uv5rmini/system/emu_system.py
++++ b/radios/uv5rmini/system/emu_system.py
+@@ -514,9 +514,9 @@ def main():
+     def report(key, ptt, hz=START_HZ, mon=0):
+         tail = f"wd={o.wdt_con:02X} mod={now['mod']} key={key:02X} ptt={ptt} lcdfault=0"
+         if o.rf != "ok":
+-            return f"BFSY 4 rf=FFFF r30=FFFF spi={spi_id} hz=0 lv=000 sq=0 mon={mon} tune=0 tkf=0 ms=* " + tail
++            return f"BFSY 5 rf=FFFF r30=FFFF spi={spi_id} hz=0 lv=000 sq=0 mon={mon} tune=0 tkf=0 ms=* " + tail
+         on = hz == STATION_HZ
+-        return (f"BFSY 4 rf=4829 r30=BFF1 spi={spi_id} hz={hz} lv={LEVEL_STATION if on else LEVEL_FLOOR:03X} "
++        return (f"BFSY 5 rf=4829 r30=BFF1 spi={spi_id} hz={hz} lv={LEVEL_STATION if on else LEVEL_FLOOR:03X} "
+                 f"sq={int(on)} mon={mon} tune=1 tkf=0 ms=* " + tail)
+ 
+     for cmd, said in RADIO_SAID.items():
+@@ -551,23 +551,23 @@ def main():
+         out, sent = [], 0
+         for ln in mini_mod.lines(img)[:-1]:
+             if ln.startswith("BFML"):
+-                want = f"BFSY 4 ml {len(img):05X} ok"
++                want = f"BFSY 5 ml {len(img):05X} ok"
+             else:
+                 sent = min(sent + mini_mod.CHUNK, len(img))
+-                want = f"BFSY 4 md {sent:05X} ok"
++                want = f"BFSY 5 md {sent:05X} ok"
+             out.append((send(ln), want, None))
+         for k, want in enumerate(answers):
+             out.append((send("BFMR") if not k else None, want, None))
+         return out
+ 
+     def run_hello(serial, with_key):
+-        out = load(mini_mod.sign(hello, with_key, serial), f"BFSY 4 mod run {serial:08X}", *hello_says,
+-                   "BFSY 4 mod end 00005AFE")
++        out = load(mini_mod.sign(hello, with_key, serial), f"BFSY 5 mod run {serial:08X}", *hello_says,
++                   "BFSY 5 mod end 00005AFE")
+         now["mod"] = 2
+         return out + [(None, report(0xFF, 0), None)]
+ 
+     def refused(img, code):
+-        out = load(img, f"BFSY 4 mod no {code}")
++        out = load(img, f"BFSY 5 mod no {code}")
+         now["mod"] = 3
+         return out
+ 
+@@ -582,17 +582,17 @@ def main():
+         # SURF (mod/surf.c, the UV-21's SURF on this glass) for three seconds by its own clock:
+         # its start line, its end line, the frequency it was on (440,850 kHz) as its return
+         now["mod"] = 2
+-        script += load(mini_mod.sign(o.surf.read_bytes(), key, 500), "BFSY 4 mod run 000001F4",
++        script += load(mini_mod.sign(o.surf.read_bytes(), key, 500), "BFSY 5 mod run 000001F4",
+                        re.compile(r"surf 70cm 440\.850 25k$"), re.compile(r"end sw=\d+$"),
+-                       "BFSY 4 mod end 0006BA12")
++                       "BFSY 5 mod end 0006BA12")
+         script += [(lambda: surf_glass.append(mem.lcd.art()), report(0xFF, 0), None)]
+     if o.surf_stay:
+         # the same SURF with no end of its own (what stays on the radio as its screen): BFMX on
+         # the cable is the only thing that ends it, at its next poll
+-        script += load(mini_mod.sign(o.surf_stay.read_bytes(), key, 501), "BFSY 4 mod run 000001F5",
++        script += load(mini_mod.sign(o.surf_stay.read_bytes(), key, 501), "BFSY 5 mod run 000001F5",
+                        re.compile(r"surf 70cm 440\.850 25k$"))
+         script += [(send("BFMX"), re.compile(r"end sw=\d+$"), None),
+-                   (None, "BFSY 4 mod end 0006BA12", None),
++                   (None, "BFSY 5 mod end 0006BA12", None),
+                    (None, report(0xFF, 0), None)]
+     stripes_glass = []
+     if o.stripes:
+@@ -601,13 +601,13 @@ def main():
+         # peek, loaded after it, finds that pick in the arena's last words: the image leaves
+         # the arena alone between two modules.
+         now["mod"] = 2
+-        script += load(mini_mod.sign(o.stripes.read_bytes(), key, 510), "BFSY 4 mod run 000001FE",
++        script += load(mini_mod.sign(o.stripes.read_bytes(), key, 510), "BFSY 5 mod run 000001FE",
+                        "stripes: 1-4 the sharpest text, 0 none; waiting for the key")
+         script += [(lambda: (stripes_glass.append(mem.lcd.art()), mem.keys.add((3, 2))), "pick 2", None),
+-                   (lambda: mem.keys.clear(), "BFSY 4 mod end 00000002", None),
++                   (lambda: mem.keys.clear(), "BFSY 5 mod end 00000002", None),
+                    (None, report(0xFF, 0), None)]
+-        script += load(mini_mod.sign(o.peek.read_bytes(), key, 511), "BFSY 4 mod run 000001FF", "peek pick 2",
+-                       "BFSY 4 mod end 00000002")
++        script += load(mini_mod.sign(o.peek.read_bytes(), key, 511), "BFSY 5 mod run 000001FF", "peek pick 2",
++                       "BFSY 5 mod end 00000002")
+         script += [(None, report(0xFF, 0), None)]
+     if hello and not key:
+         # an image without a key takes the lines and refuses the module, whatever signed it
+@@ -623,12 +623,12 @@ def main():
+         flipped = good[1][:12] + ("0" if good[1][12] != "0" else "1") + good[1][13:]
+         now["mod"] = 1                   # refused for now, and still loading: the rest may yet come
+         script += [
+-            (send(good[0]), f"BFSY 4 ml {len(hello):05X} ok", None),
+-            (send(flipped), "BFSY 4 md 00000 no", None),
+-            (send(good[1]), f"BFSY 4 md {mini_mod.CHUNK:05X} ok", None),
+-            (send(good[1]), f"BFSY 4 md {mini_mod.CHUNK:05X} ok", None),       # said twice: taken once
+-            (send(good[3]), f"BFSY 4 md {mini_mod.CHUNK:05X} no", None),       # out of order
+-            (send("BFMR"), "BFSY 4 mod no -1", None),
++            (send(good[0]), f"BFSY 5 ml {len(hello):05X} ok", None),
++            (send(flipped), "BFSY 5 md 00000 no", None),
++            (send(good[1]), f"BFSY 5 md {mini_mod.CHUNK:05X} ok", None),
++            (send(good[1]), f"BFSY 5 md {mini_mod.CHUNK:05X} ok", None),       # said twice: taken once
++            (send(good[3]), f"BFSY 5 md {mini_mod.CHUNK:05X} no", None),       # out of order
++            (send("BFMR"), "BFSY 5 mod no -1", None),
+             (send("BFID"), report(0xFF, 0), None),
+         ]
+         # the level module: a line a second with what the model's chip reads, its own screen
+@@ -637,10 +637,10 @@ def main():
+                         r"no=45 gl=60 sq=0$")
+         t_levels = []
+         now["mod"] = 2
+-        script += load(mini_mod.sign(levels, key, 350), "BFSY 4 mod run 0000015E",
++        script += load(mini_mod.sign(levels, key, 350), "BFSY 5 mod run 0000015E",
+                        "levels: hz 440850000 seconds 2")
+         script += [(lambda: t_levels.append(clock.ms()), lv, None), (None, lv, None),
+-                   (None, "BFSY 4 mod end 00000002", None),
++                   (None, "BFSY 5 mod end 00000002", None),
+                    (lambda: t_levels.append(clock.ms()), report(0xFF, 0), None)]
+         script[-2] = script[-2][:2] + ("levels",)
+     if not o.short:
+@@ -674,7 +674,7 @@ def main():
+             # over the cable to the other band, and the short line for measuring
+             (lambda: uart.queue.extend(b"BFTU162550000\r\n"), report(0xFF, 0, 162_550_000), None),
+             (lambda: uart.queue.extend(b"BFRS\r\n"),
+-             f"BFSY 4 rx hz=162550000 lv={LEVEL_FLOOR:03X} no=45 gl=60 sq=0 ms=*", None),
++             f"BFSY 5 rx hz=162550000 lv={LEVEL_FLOOR:03X} no=45 gl=60 sq=0 ms=*", None),
+             (lambda: uart.queue.extend(b"BFTU999\r\nBFTU700000000\r\nBFID\r\n"), report(0xFF, 0, 162_550_000), None),
+             (lambda: mem.keys.add((0, 0)), report(0x00, 0), None),
+             (lambda: mem.keys.clear(), report(0xFF, 0), None),
+@@ -683,11 +683,11 @@ def main():
+         ]
+     if hang_test:
+         # a module that never returns: the watchdog must end it (the run goes on below)
+-        script += load(mini_mod.sign(hang, key, 400), "BFSY 4 mod run 00000190",
++        script += load(mini_mod.sign(hang, key, 400), "BFSY 5 mod run 00000190",
+                        "hang: looping with no poll; the watchdog ends this")
+         script += [(None, lambda: False, None)]
+     else:
+-        script += [(lambda: uart.queue.extend(b"BFUP"), "BFSY 4 restart", None)]
++        script += [(lambda: uart.queue.extend(b"BFUP"), "BFSY 5 restart", None)]
+ 
+     wdt_ms = lambda: 1 << (mem.p33.get(0x80, 0) & 15)  # noqa: E731
+     played = {"said": 0}
+@@ -989,10 +989,10 @@ def main():
+         boot(0x5AB2)
+         start = cpu.steps
+         now["mod"] = 4
+-        again = [(None, report(0xFF, 0), None), (None, "BFSY 4 mod hung 00000190", None),
++        again = [(None, report(0xFF, 0), None), (None, "BFSY 5 mod hung 00000190", None),
+                  (send("BFID"), report(0xFF, 0), None)]
+         again += run_hello(7, key)                 # a lower serial than before: the count starts anew
+-        again += [(lambda: uart.queue.extend(b"BFUP"), "BFSY 4 restart", None)]
++        again += [(lambda: uart.queue.extend(b"BFUP"), "BFSY 5 restart", None)]
+         ended, err = play(again, 30_000_000)
+         print(f"again: ended by {ended} after {cpu.steps - start} instructions; core entries "
+               f"{[r.hex() for r in seen.get('core', [])]}, system entered: {'entry' in seen}, tuned "
+diff --git a/radios/uv5rmini/system/main.c b/radios/uv5rmini/system/main.c
+index 2f3a6c32..baffde52 100644
+--- a/radios/uv5rmini/system/main.c
++++ b/radios/uv5rmini/system/main.c
+@@ -1,5 +1,5 @@
+ /* SPDX-License-Identifier: MIT
+- * BLOWFANG on the UV-5R Mini, system image 4: the receiver and the RAM arena. The RF chip is
++ * BLOWFANG on the UV-5R Mini, system image 5: the receiver and the RAM arena (image 5: modules may re-arm receive, for fast sweeps). The RF chip is
+  * set up and tuned (rf.c: receive only, with no way to key the chip), the screen shows the
+  * frequency and the signal level, the speaker opens with the squelch, and the cable can tune
+  * it and read the level, so a signal generator and a script measure the receiver with nobody
+diff --git a/radios/uv5rmini/system/rf.c b/radios/uv5rmini/system/rf.c
+index 6a2ee405..a1804f5a 100644
+--- a/radios/uv5rmini/system/rf.c
++++ b/radios/uv5rmini/system/rf.c
+@@ -10,6 +10,8 @@
+  *   PR0 (high only while the stock firmware transmits) is driven low at the start and never
+  *     touched again
+  *
++ * Modules (rf_poke) may write 0x30 too, with the two receive values only, to re-arm receive
++ * after a new frequency word; the rest of these stay refused to them.
+  * The simulator's model of the chip (system/emu_system.py) fails the run on any other write.
+  *
+  * Facts used, no code, from the public GPL firmware for this board (fw/src/mini_rf.c and
+@@ -107,7 +109,13 @@ static void rf_write(u32 reg, u32 v)
+ int rf_poke(uint32_t reg, uint32_t v)
+ {
+     reg &= 0x7Fu;
+-    if (!present || reg == 0x30u || reg == 0x33u || reg == 0x36u || reg == 0x37u)
++    v &= 0xFFFFu;
++    if (!present || reg == 0x33u || reg == 0x36u || reg == 0x37u)
++        return -1;
++    /* the state: a module may re-arm receive (0x0200, then 0xBFF1) after it writes a new
++     * frequency word, the only way the chip takes one (a written word alone is not heard: the
++     * fastq probe, 2026-12-07), so a sweep needs no 30 ms tune. Never idle, never transmit. */
++    if (reg == 0x30u && v != STATE_RX_ARM && v != STATE_RX)
+         return -1;
+     rf_write(reg, v);
+     return 0;
+diff --git a/radios/uv5rmini/system/sys.h b/radios/uv5rmini/system/sys.h
+index e87738fa..7f048aee 100644
+--- a/radios/uv5rmini/system/sys.h
++++ b/radios/uv5rmini/system/sys.h
+@@ -6,7 +6,7 @@
+ #include "../platform/ac695n.h"
+ #include "../platform/platform.h"
+ 
+-#define SYS_BUILD '4'              /* the image's number, in every line it says */
++#define SYS_BUILD '5'              /* the image's number, in every line it says */
+ 
+ /* a short wait counted in loop passes, for pin and bus timing (no clock needed) */
+ static inline void sys_wait(u32 n)
+-- 
+2.56.1
+
