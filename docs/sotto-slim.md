@@ -192,29 +192,49 @@ cause.
 
 | | clean, slim | headset, full | headset, slim | headset, slim + SUBH |
 | --- | --- | --- | --- | --- |
-| over 1.6x high | 0.3 % | 1.2 % | 4.5 % | 1.2 % |
+| over 1.6x high | 0.3 % | 1.2 % | 4.5 % | 1.4 % |
 | over 1.6x low | 0.3 % | 0.6 % | 0.7 % | 1.1 % |
 | over 20 % off | 1.1 % | 2.3 % | 6.1 % | 3.5 % |
 | voiced, coded unvoiced | 6.3 % | 12.5 % | 7.9 % | 8.3 % |
 
-PESQ-NB through the fixed decoder, scored against the headset-path input: 2.413 -> 2.535 over the
-16 voices (four male voices +0.26..+0.41, two female voices -0.05 and -0.08). On clean input the
-35-voice PESQ is flat (2.714 -> 2.713).
+PESQ-NB through the fixed decoder, scored against the headset-path input: 2.413 -> 2.541 over the
+16 voices (the eight male voices +0.03..+0.37, the eight female voices -0.01..+0.13). On clean
+input the 35-voice PESQ moves 2.714 -> 2.705.
 
-**What it does.** A candidate lag of 250 Hz or more that would enter the Viterbi gets a level
-spectrum of its half (48 ms Hann window at 4 kHz, 256-point FFT, made once a half and only when
-such a candidate shows up). Between each two of its harmonics from 250 Hz to 1.8 kHz it finds the
-strongest bin, three bins clear of either harmonic; the mean margin of the harmonics over those
-peaks, under 6 dB, costs the candidate 60/1024 of a score point per dB. A true high voice has
-nothing between its harmonics; a fraction of a low voice's period has that voice's own harmonics
-there. Voicing still comes from the scores before the cost, so the test doesn't make frames
-unvoiced. Knobs 18-24 in the bench build (`SLIMFLAGS="-DSLIM_TUNE -DSLIM_SUBH=1"`).
+**What it does.** A candidate lag of 250 Hz or more that would enter the Viterbi with a score of
+at least 400/1024 gets a power spectrum of its half: the middle 128 samples at 4 kHz (32 ms, Hann),
+as a 64-point complex FFT of sample pairs unpacked to the real spectrum (31.25 Hz bins), made once
+a half and only when such a candidate shows up. Between each two of its harmonics from 250 Hz to
+1.8 kHz it finds the strongest bin, two bins clear of either harmonic; the mean margin of the
+harmonics over those peaks (log2 only at the peaks), under 6 dB, costs the candidate 90/1024 of a
+score point per dB. A true high voice has nothing between its harmonics; a fraction of a low
+voice's period has that voice's own harmonics there. Voicing still comes from the scores before
+the cost, so the test doesn't make frames unvoiced. Knobs 18-25 in the bench build
+(`SLIMFLAGS="-DSLIM_TUNE -DSLIM_SUBH=1"`).
 
 **Costs.** No new state beyond 2 bytes a half: the spectrum uses the lag search's scratch once its
-running sums are done. On the PC it adds about half to the encoder's instruction count (the extra
-FFT); the Mini runs the encoder at about a quarter of real time, the K6 at 94 %, so it stays off
-by default and the K6's bits are unchanged.
+running sums are done. Cortex-M0 bench (`tools/cm0_slim_build.sh`, `SLIM_JOINT=0`, `-Oz`, MHz for
+real time, mean over set A, worst block in brackets):
+
+| | clean | headset band | code |
+| --- | --- | --- | --- |
+| default | 25.1 (29.1) | 27.7 (28.9) | 41,468 B |
+| `SLIM_SUBH` | 26.1 (33.8) | 31.0 (33.9) | +744 B |
+| `SLIM_RFFT` | 23.3 | 25.9 | +180 B |
+| `SLIM_SUBH` + `SLIM_RFFT` | 24.2 (32.6) | 29.1 (32.2) | +820 B |
+
+The first version (a 48 ms window and a 256-point FFT for every half) cost 31.7 and 47.2 MHz. The
+Mini runs the encoder at about a quarter of real time; the K6 has about 1.4 MHz to spare, so both
+flags stay off by default and the K6's bits are unchanged.
 
 **Not fixed.** A narrow first formant right on the second harmonic of a mid voice (220 Hz under a
 450 Hz formant) still doubles: nothing lies between the doubled candidate's harmonics but weak odd
 harmonics. Candidates below 250 Hz are not tested (testing them halved breathy female voices).
+
+## `-DSLIM_RFFT=1`: the envelope's real-input FFT
+
+The envelope's 256-point FFT of a real window does twice the work it needs. With the flag, sample
+pairs go in as one 128-point complex FFT and the harmonic sums read each bin back from it
+(X[k] = E[k] + W^k O[k]). It saves about 1.8 MHz on the M0 and changes the bits a little: 35-voice
+PESQ 2.714 -> 2.692 (a 1/256 dB step in the level constant alone moves it 0.007-0.014), headset
+path 2.413 -> 2.410, 2.541 -> 2.536 with `SLIM_SUBH`. Pitch is unchanged within a frame or two.

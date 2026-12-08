@@ -98,25 +98,36 @@ def test_slim_silence_and_short_input(tmp_path):
     assert len(_slim(np.zeros(160, np.int16), tmp_path)) == 1
 
 
-# -DSLIM_SUBH=1 (the UV-5R Mini's Bluetooth headset build): its own superframes for the same
-# 6 s of each voice. Off (the default, the K6's build) the bits are GOLDEN's.
-GOLDEN_SUBH = {
-    "female_libri198_14s": "f410f3f3a7d4aad5d42969b63f91dc5cdc81abff3ccd360b41ee80fb814ce384",
-    "male_libri3436_15s": "54ff2061f0b6dd621e11b357eb86579926611cd752892a6754d8f27c2da508bf",
+# -DSLIM_SUBH=1 (the UV-5R Mini's Bluetooth headset build) and -DSLIM_RFFT=1 (the envelope's
+# real-input FFT): their own superframes for the same 6 s of each voice. Off (the default, the
+# K6's build) the bits are GOLDEN's.
+GOLDEN_FLAGS = {
+    ("-DSLIM_SUBH=1", "female_libri198_14s"):
+        "548ee704f3bae0058662b7b4f1837b5d6095c7a10ed7922c2cda52288c64f220",
+    ("-DSLIM_SUBH=1", "male_libri3436_15s"):
+        "54ff2061f0b6dd621e11b357eb86579926611cd752892a6754d8f27c2da508bf",
+    ("-DSLIM_RFFT=1", "female_libri198_14s"):
+        "ff0e9652714b814824e8e8192227d055a9e81927aeae6aad7b684364d970b123",
+    ("-DSLIM_RFFT=1", "male_libri3436_15s"):
+        "d9ae3082420e82d13db7e8b790bd3b219ecb37b00464d581eeb158b6b86d7e05",
+    ("-DSLIM_SUBH=1 -DSLIM_RFFT=1", "female_libri198_14s"):
+        "a6c833f12088149aa6325f6ca289127d7476d512e55d8389a82ffe2dcf564538",
+    ("-DSLIM_SUBH=1 -DSLIM_RFFT=1", "male_libri3436_15s"):
+        "eb5caa5343141abd7bcb595845a17ea12e3acb5867415bb8d48cee380e798e08",
 }
 
 
-def _build_subh(tmp_path):
-    """the bench driver built with -DSLIM_SUBH=1 (c/Makefile builds only the default)"""
+def _build_flags(tmp_path, flags="-DSLIM_SUBH=1"):
+    """the bench driver built with these -D flags (c/Makefile builds only the default)"""
     import shutil
     cc = shutil.which("cc") or shutil.which("gcc")
     if not cc:
         pytest.skip("needs a C compiler")
-    out = tmp_path / "sotto_slim_enc_subh"
+    out = tmp_path / ("sotto_slim_enc" + flags.replace(" ", "").replace("-D", "_").replace("=1", ""))
     src = ["fixed/slim_enc.c", "fixed/sotto_fx_slim.c", "fixed/sotto_fx_enc.c", "fixed/sotto_fx_lr_enc.c",
            "fixed/fx_math.c", "fixed/fx_tables.c"]
     subprocess.run([cc, "-O2", "-std=c99", "-ffp-contract=off", "-I.", "-DSOTTO_V36", "-DSOTTO_PITCH_THIRD",
-                    "-DSLIM_SUBH=1", "-o", str(out), *src, "-lm"], check=True, cwd=os.path.join(ROOT, "c"))
+                    *flags.split(), "-o", str(out), *src, "-lm"], check=True, cwd=os.path.join(ROOT, "c"))
     return str(out)
 
 
@@ -152,23 +163,24 @@ def _headset_vowel(f0, seconds=2.0):
 
 
 @need
-@pytest.mark.parametrize("name", sorted(GOLDEN_SUBH))
-def test_slim_subh_superframes_are_golden(name, tmp_path):
-    enc = _build_subh(tmp_path)
+@pytest.mark.parametrize("flags,name", sorted(GOLDEN_FLAGS))
+def test_slim_flag_superframes_are_golden(flags, name, tmp_path):
+    enc = _build_flags(tmp_path, flags)
     x16 = _voice(name)
     x16.astype("<i2").tofile(tmp_path / "in.raw")
     subprocess.run([enc, str(tmp_path / "in.raw"), str(tmp_path / "out.bit")], check=True)
     b = np.fromfile(tmp_path / "out.bit", np.uint8)
     assert len(b) == 150 * 6
-    assert hashlib.sha256(b.tobytes()).hexdigest() == GOLDEN_SUBH[name]
+    assert hashlib.sha256(b.tobytes()).hexdigest() == GOLDEN_FLAGS[flags, name]
 
 
 @need
+@pytest.mark.parametrize("flags", ["-DSLIM_SUBH=1", "-DSLIM_SUBH=1 -DSLIM_RFFT=1"])
 @pytest.mark.parametrize("f0", [85, 90, 110])
-def test_slim_subh_keeps_a_low_voice_through_a_headset(f0, tmp_path):
+def test_slim_subh_keeps_a_low_voice_through_a_headset(f0, flags, tmp_path):
     """The default build codes these at the first formant (450 Hz, 4-5 times the pitch);
     -DSLIM_SUBH=1 codes the pitch (docs/sotto-slim.md, "Bluetooth headsets")."""
-    enc = _build_subh(tmp_path)
+    enc = _build_flags(tmp_path, flags)
     _headset_vowel(f0).astype("<i2").tofile(tmp_path / "in.raw")
     subprocess.run([enc, "-d", str(tmp_path / "f.txt"), str(tmp_path / "in.raw"), str(tmp_path / "out.bit")],
                    check=True)

@@ -7,7 +7,8 @@
  *    normalised cross-correlation over lags 8..80 every 10 ms, up to SL_NCAND peaks, and a
  *    small Viterbi over them (SL_D halves of look-ahead) that also makes the voicing call;
  *  - measures the envelope once per 20 ms frame: a 256-point Hann window, a 16-bit 256-point
- *    FFT, the power summed in a band around each harmonic, as the full encoder's levels;
+ *    FFT, the power summed in a band around each harmonic, as the full encoder's levels (-DSLIM_RFFT=1:
+ *    sample pairs as one 128-point complex FFT, unpacked per bin);
  *  - searches the shape codebook by cells (slim_cells.h: the target against a stage's
  *    centroids, then only the vectors of the PROBE nearest cells; -DSLIM_FULL_SEARCH compares
  *    every vector), keeps PATHS candidates for an A frame and takes the one that suits the B
@@ -69,13 +70,14 @@ int slim_tune[32] = {
   /* 15 PATHS */ 2,     /* paths of an A frame's shape search (1: no joint choice) */
   /* 16 UVBW  */ 2,     /* an unvoiced frame's bands: UVBW x 100 Hz wide */
   /* 17 HUM   */ 4,     /* hum: no pitch when the window's first difference has under 2^-HUM of its energy (0: off) */
-  /* 18 SUBW  */ 60,    /* SLIM_SUBH: a candidate costs SUBW/1024 per dB its harmonics stand under SUBDB above the peaks between them */
+  /* 18 SUBW  */ 90,    /* SLIM_SUBH: a candidate costs SUBW/1024 per dB its harmonics stand under SUBDB above the peaks between them */
   /* 19 SUBDB */ 1536,  /* SLIM_SUBH: dB Q8 */
-  /* 20 SUBLO */ 16,    /* SLIM_SUBH: harmonics from this 15.6 Hz bin (250 Hz) .. */
-  /* 21 SUBHI */ 115,   /* SLIM_SUBH: .. to this one (1.8 kHz) */
+  /* 20 SUBLO */ 8,     /* SLIM_SUBH: harmonics from this 31.25 Hz bin (250 Hz) .. */
+  /* 21 SUBHI */ 58,    /* SLIM_SUBH: .. to this one (1.8 kHz) */
   /* 22 SUBML */ 256,   /* SLIM_SUBH: candidates up to this 4 kHz lag, Q4 (250 Hz and up) */
-  /* 23 SUBG  */ 3,     /* SLIM_SUBH: bins kept clear of each harmonic when looking between them */
+  /* 23 SUBG  */ 2,     /* SLIM_SUBH: bins kept clear of each harmonic when looking between them */
   /* 24 SUBV  */ 1,     /* SLIM_SUBH: voicing from the scores before its costs */
+  /* 25 SUBNM */ 400,   /* SLIM_SUBH: only short lags scoring this much (Q10, after the taper) are checked */
 };
 long slim_stat[4];      /* bench counters: vectors compared, searches, codebook vectors read */
 #define T(i, v) slim_tune[i]
@@ -112,14 +114,20 @@ int slim_ovr_n;
 #ifndef SLIM_SUBH
 #define SLIM_SUBH 0
 #endif
-#define SUBW T(18, 60)
+/* SLIM_RFFT: the envelope's 256-sample spectrum as a 128-point complex FFT of the sample pairs
+   (a real-input FFT): about half the envelope's FFT time, the same spectrum to rounding. */
+#ifndef SLIM_RFFT
+#define SLIM_RFFT 0
+#endif
+#define SUBW T(18, 90)
 #define SUBDB T(19, 1536)
-#define SUBLO T(20, 16)
-#define SUBHI T(21, 115)
+#define SUBLO T(20, 8)
+#define SUBHI T(21, 58)
 #define SUBML T(22, 256)
-#define SUBG T(23, 3)
+#define SUBG T(23, 2)
 #define SUBV T(24, 1)
-#define SUBN 192                   /* the spectrum's window at 4 kHz: 48 ms */
+#define SUBNM T(25, 400)
+#define SUBN 128                   /* the spectrum's window at 4 kHz: 32 ms */
 #define SLIM_MAXP 4
 #ifndef SLIM_JOINT
 #define SLIM_JOINT 1
@@ -263,6 +271,49 @@ static int cos256(int i) {                                   /* cos(2 pi i / 256
 }
 static int sn256(int i) { return cos256(i - 64); }
 
+#if SLIM_SUBH || SLIM_RFFT
+/* in-place n-point FFT (n a power of 2 up to 256) of 16-bit values, halved at every stage: the
+   DFT / n. fft256 is fft_n(.., 256), bit for bit the plain build's. */
+static void fft_n(int16_t *re, int16_t *im, int n) {
+  int i, j, k, len, sh;
+  for (i = 1, j = 0; i < n; i++) {
+    int bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      int16_t t = re[i];
+      re[i] = re[j], re[j] = t;
+      t = im[i], im[i] = im[j], im[j] = t;
+    }
+  }
+  for (len = 2, sh = 7; len <= n; len <<= 1, sh--) {
+    int half = len >> 1;
+    for (k = 0; k < half; k++) {
+      int32_t wr = cos256(k << sh), wi = -sn256(k << sh);
+      for (i = k; i < n; i += len) {
+        int32_t tr, ti, ar = re[i], ai = im[i];
+        j = i + half;
+        tr = (re[j] * wr - im[j] * wi + 16384) >> 15;
+        ti = (re[j] * wi + im[j] * wr + 16384) >> 15;
+        re[j] = (int16_t)((ar - tr) >> 1), im[j] = (int16_t)((ai - ti) >> 1);
+        re[i] = (int16_t)((ar + tr) >> 1), im[i] = (int16_t)((ai + ti) >> 1);
+      }
+    }
+  }
+}
+#define fft256(re, im) fft_n(re, im, 256)
+/* |X[k]|^2 of a 2m-point real input whose sample pairs (x[2i], x[2i + 1]) went through fft_n(re, im, m)
+   as re[i] + j im[i]; m = 128 >> s, k = 0..m. X[k] = E[k] + W^k O[k], W = e^(-j pi / m), scaled as
+   fft_n of the 2m real samples would be (the DFT / 2m). */
+static uint32_t rpow(const int16_t *re, const int16_t *im, int m, int s, int k) {
+  int a = k & (m - 1), b = (m - k) & (m - 1);
+  int32_t er = re[a] + re[b], ei = im[a] - im[b], o_r = im[a] + im[b], oi = re[b] - re[a];
+  int32_t wr = cos256(k << s), wi = -sn256(k << s);
+  int32_t xr = (er + ((o_r * wr + 16384) >> 15) - ((oi * wi + 16384) >> 15) + 2) >> 2;
+  int32_t xi = (ei + ((o_r * wi + 16384) >> 15) + ((oi * wr + 16384) >> 15) + 2) >> 2;
+  return (uint32_t)xr * (uint32_t)xr + (uint32_t)xi * (uint32_t)xi;
+}
+#else
 /* in-place 256-point FFT of 16-bit values, halved at every stage: the DFT / 256 */
 static void fft256(int16_t *re, int16_t *im) {
   int i, j, k, len, sh;
@@ -291,6 +342,7 @@ static void fft256(int16_t *re, int16_t *im) {
     }
   }
 }
+#endif
 
 /* ------------------------------------------------------------------ envelope */
 /* fx_dct row j (1..19), column i: a platform short of memory may compute it instead
@@ -313,12 +365,22 @@ static void envelope(slim_enc_t *e, const int16_t *x, int32_t p8, slim_frame_t *
   f->ei = 0;
   if (mx == 0) return;
   while ((mx << sh) < 16384) sh++;                           /* largest in [2^14, 2^15) */
+#if SLIM_RFFT
+  for (i = 0; i < NW / 2; i++) {                             /* Hann, Q15, on the sample pairs */
+    re[i] = (int16_t)((((int32_t)x[2 * i] << sh) * (16384 - (cos256(2 * i) >> 1)) + 16384) >> 15);
+    im[i] = (int16_t)((((int32_t)x[2 * i + 1] << sh) * (16384 - (cos256(2 * i + 1) >> 1)) + 16384) >> 15);
+  }
+  fft_n(re, im, NW / 2);
+#define ENV_POW(i) rpow(re, im, NW / 2, 0, i)
+#else
   for (i = 0; i < NW; i++) {
     int32_t w = 16384 - (cos256(i) >> 1);                    /* Hann, Q15 */
     re[i] = (int16_t)((((int32_t)x[i] << sh) * w + 16384) >> 15);
     im[i] = 0;
   }
   fft256(re, im);
+#define ENV_POW(i) ((uint32_t)((int32_t)re[i] * re[i]) + (uint32_t)((int32_t)im[i] * im[i]))
+#endif
   /* harmonic h's level: the power in the bins nearest (h - 1/2) f0 .. (h + 1/2) f0 */
   L = (int)(p8 >> 5);                                        /* floor(P / 2) */
   if ((int32_t)L * 640 >= 19 * p8) L--;                      /* the last one at 0.95 pi or above */
@@ -333,7 +395,7 @@ static void envelope(slim_enc_t *e, const int16_t *x, int32_t p8, slim_frame_t *
     uint32_t p = 0;
     int32_t v;
     if (bm > 129) bm = 129;
-    for (i = am; i < bm; i++) p += (uint32_t)((int32_t)re[i] * re[i]) + (uint32_t)((int32_t)im[i] * im[i]);
+    for (i = am; i < bm; i++) p += ENV_POW(i);
     if (bw > 1) p /= (uint32_t)bw;
     v = db_q8(p) - 1541 * sh + CAL;
     if (v < -32768) v = -32768;
@@ -395,49 +457,54 @@ static int wo_index(int32_t p8) {
 }
 
 #if SLIM_SUBH
-/* the largest of bins c-1..c+1 (c Q8, rounded) of the level spectrum d (dB Q8) */
-static int sub_peak(const int16_t *d, int32_t c) {
-  int k = (int)((c + 128) >> 8), m = d[k - 1];
-  if (d[k] > m) m = d[k];
-  if (d[k + 1] > m) m = d[k + 1];
+/* the largest power of bins k-1..k+1 */
+static uint32_t sub_peak(const uint32_t *p, int k) {
+  uint32_t m = p[k - 1];
+  if (p[k] > m) m = p[k];
+  if (p[k + 1] > m) m = p[k + 1];
   return m;
 }
-/* how far a 4 kHz lag's (Q4) harmonics stand above the strongest peak between each two of them,
-   dB Q8 (32767: unknown): a lag of a few periods' fraction has the true harmonics there */
-static int sub_db(const int16_t *d, int lag) {
-  int32_t bq = ((int32_t)4096 << 8) / lag, c, hs = 0;
-  int n = 0;
-  for (c = bq; (c + bq + 128) >> 8 <= SUBHI && (c + bq + 128) >> 8 < 127; c += bq) {
-    int k, k0 = (int)((c + 128) >> 8) + SUBG, k1 = (int)((c + bq + 128) >> 8) - SUBG, m = -32768, hp;
-    if ((c + 128) >> 8 < SUBLO || k1 < k0) continue;
-    for (k = k0; k <= k1; k++)
-      if (d[k] > m) m = d[k];
-    hp = sub_peak(d, c);
-    if (sub_peak(d, c + bq) > hp) hp = sub_peak(d, c + bq);
-    hs += hp - m;
-    n++;
+/* how far a 4 kHz lag's (Q4) harmonics stand above the strongest bin between each two of them,
+   averaged over the intervals from SUBLO to SUBHI: 1024 log2 of the power ratio (32767: unknown).
+   A lag that is a fraction of a low voice's period has that voice's harmonics there. */
+static int sub_margin(const uint32_t *p, int lag) {
+  int32_t bq = ((int32_t)2048 << 8) / lag, c, hs = 0;      /* bins a harmonic, Q8 */
+  int n = 0, k = (int)((bq + 128) >> 8);
+  uint32_t lo = sub_peak(p, k);
+  for (c = bq; ; c += bq) {
+    int kn = (int)((c + bq + 128) >> 8), i;
+    uint32_t hi, m = 1;
+    if (kn > SUBHI) break;
+    hi = sub_peak(p, kn);
+    if (k >= SUBLO) {
+      for (i = k + SUBG; i <= kn - SUBG; i++)
+        if (p[i] > m) m = p[i];
+      hs += log2_q10(hi > lo ? hi : lo | 1) - log2_q10(m);
+      n++;
+    }
+    lo = hi, k = kn;
   }
   return n < 2 ? 32767 : (int)(hs / n);
 }
-/* the level spectrum (dB Q8, bins 0 .. 128 of 15.6 Hz) of the lag search window's middle SUBN
-   samples, Hann, into e->w (the running sums are done with by then); 1 if made, -1 if silent */
-static int sub_spectrum(slim_enc_t *e, const int16_t *s) {
-  int16_t *re = e->w, *im = e->w + NW;
+/* the power spectrum of the lag search window's middle SUBN (128) samples, Hann, as one 64-point
+   complex FFT of the sample pairs: bins 0..64 of 31.25 Hz, uint32, at p (e->w + 128; the running
+   sums are done with by then). 1 if made, -1 if silent. */
+static int sub_spectrum(slim_enc_t *e, const int16_t *s, uint32_t *p) {
+  int16_t *re = e->w, *im = e->w + 64;
   int i, m0 = (S4 - SUBN) / 2, sh = 0;
   int32_t mx = 0;
   for (i = 0; i < SUBN; i++) {
     int32_t v = s[m0 + i] < 0 ? -(int32_t)s[m0 + i] : s[m0 + i];
     if (v > mx) mx = v;
   }
-  if (!mx) return -1;
-  while ((mx << sh) < 16384) sh++;
-  for (i = 0; i < NW; i++) {
-    int32_t w = 16384 - (cos256((i * 256 + SUBN / 2) / SUBN) >> 1);
-    re[i] = (int16_t)(i < SUBN ? ((((int32_t)s[m0 + i] << sh) * w + 16384) >> 15) : 0);
-    im[i] = 0;
+  if (mx < 4) return -1;
+  while ((mx << sh) < 8192) sh++;                           /* a bit of headroom for the butterflies */
+  for (i = 0; i < SUBN / 2; i++) {                           /* Hann over 128: 0.5 - 0.5 cos(2 pi n / 128) */
+    re[i] = (int16_t)((((int32_t)s[m0 + 2 * i] << sh) * (16384 - (cos256(4 * i) >> 1)) + 16384) >> 15);
+    im[i] = (int16_t)((((int32_t)s[m0 + 2 * i + 1] << sh) * (16384 - (cos256(4 * i + 2) >> 1)) + 16384) >> 15);
   }
-  fft256(re, im);
-  for (i = 0; i <= NW / 2; i++) re[i] = (int16_t)db_q8((uint32_t)((int32_t)re[i] * re[i] + (int32_t)im[i] * im[i]));
+  fft_n(re, im, 64);
+  for (i = SUBLO - 1; i <= SUBHI + 1; i++) p[i] = rpow(re, im, 64, 1, i);
   return 1;
 }
 #endif
@@ -512,11 +579,11 @@ static void lag_search(slim_enc_t *e, const int16_t *s, half_t *h) {
     n = n - ((n * LAGW >> 10) * L) / (LMAX + 1);            /* lag taper: prefer the shorter period */
 #if SLIM_SUBH
     if (n > h->nb) h->nb = (int16_t)n;
-    if (subok >= 0 && lag <= SUBML) {
-      int db;
-      if (!subok) subok = sub_spectrum(e, s);
-      db = subok > 0 ? sub_db(e->w, lag) : 32767;
-      if (db < SUBDB) n -= (int)(((int32_t)(SUBDB - db) * SUBW) >> 8);
+    if (subok >= 0 && lag <= SUBML && n >= SUBNM) {
+      int32_t lim = ((int32_t)SUBDB * 1361) >> 10, mg;       /* dB Q8 to 1024 log2: x 1024 / (256 x 3.0103) */
+      if (!subok) subok = sub_spectrum(e, s, (uint32_t *)(void *)(e->w + 128));
+      mg = subok > 0 ? sub_margin((const uint32_t *)(const void *)(e->w + 128), lag) : 32767;
+      if (mg < lim) n -= (int)(((lim - mg) * SUBW * 771) >> 18);   /* SUBW per dB: 3.0103 dB a unit of log2 */
     }
 #endif
     c = h->nc;
