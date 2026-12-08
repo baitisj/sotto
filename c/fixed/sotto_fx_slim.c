@@ -69,6 +69,13 @@ int slim_tune[32] = {
   /* 15 PATHS */ 2,     /* paths of an A frame's shape search (1: no joint choice) */
   /* 16 UVBW  */ 2,     /* an unvoiced frame's bands: UVBW x 100 Hz wide */
   /* 17 HUM   */ 4,     /* hum: no pitch when the window's first difference has under 2^-HUM of its energy (0: off) */
+  /* 18 SUBW  */ 60,    /* SLIM_SUBH: a candidate costs SUBW/1024 per dB its harmonics stand under SUBDB above the peaks between them */
+  /* 19 SUBDB */ 1536,  /* SLIM_SUBH: dB Q8 */
+  /* 20 SUBLO */ 16,    /* SLIM_SUBH: harmonics from this 15.6 Hz bin (250 Hz) .. */
+  /* 21 SUBHI */ 115,   /* SLIM_SUBH: .. to this one (1.8 kHz) */
+  /* 22 SUBML */ 256,   /* SLIM_SUBH: candidates up to this 4 kHz lag, Q4 (250 Hz and up) */
+  /* 23 SUBG  */ 3,     /* SLIM_SUBH: bins kept clear of each harmonic when looking between them */
+  /* 24 SUBV  */ 1,     /* SLIM_SUBH: voicing from the scores before its costs */
 };
 long slim_stat[4];      /* bench counters: vectors compared, searches, codebook vectors read */
 #define T(i, v) slim_tune[i]
@@ -96,6 +103,23 @@ int slim_ovr_n;
 #define PATHS T(15, 2)
 #define UVBW T(16, 2)
 #define HUM T(17, 4)
+/* SLIM_SUBH (off for the K6, on for the UV-5R Mini's headset): a band-limited microphone (a
+   Bluetooth headset, little below 300 Hz) takes a low voice's first harmonics away; its first
+   formant then rings near 350-450 Hz and the correlation at a third or a quarter of the true
+   period wins. A short lag (250 Hz and up) whose spectrum has peaks between its harmonics as
+   strong as the harmonics is such a fraction, and pays for it; the voicing still comes from
+   the scores before that cost. */
+#ifndef SLIM_SUBH
+#define SLIM_SUBH 0
+#endif
+#define SUBW T(18, 60)
+#define SUBDB T(19, 1536)
+#define SUBLO T(20, 16)
+#define SUBHI T(21, 115)
+#define SUBML T(22, 256)
+#define SUBG T(23, 3)
+#define SUBV T(24, 1)
+#define SUBN 192                   /* the spectrum's window at 4 kHz: 48 ms */
 #define SLIM_MAXP 4
 #ifndef SLIM_JOINT
 #define SLIM_JOINT 1
@@ -127,6 +151,9 @@ typedef struct {
   unsigned char back[SL_NCAND + 1];
   unsigned char nc;
   int16_t el2;                     /* log2 of the half's energy, Q8 */
+#if SLIM_SUBH
+  int16_t nb;                      /* the best n before SLIM_SUBH's costs (the voicing's measure) */
+#endif
   int16_t tl;                      /* log2 of the share of its energy below 1 kHz, Q8 (<= 0) */
 } half_t;
 
@@ -367,6 +394,54 @@ static int wo_index(int32_t p8) {
   return wi < 0 ? 0 : wi > 127 ? 127 : wi;
 }
 
+#if SLIM_SUBH
+/* the largest of bins c-1..c+1 (c Q8, rounded) of the level spectrum d (dB Q8) */
+static int sub_peak(const int16_t *d, int32_t c) {
+  int k = (int)((c + 128) >> 8), m = d[k - 1];
+  if (d[k] > m) m = d[k];
+  if (d[k + 1] > m) m = d[k + 1];
+  return m;
+}
+/* how far a 4 kHz lag's (Q4) harmonics stand above the strongest peak between each two of them,
+   dB Q8 (32767: unknown): a lag of a few periods' fraction has the true harmonics there */
+static int sub_db(const int16_t *d, int lag) {
+  int32_t bq = ((int32_t)4096 << 8) / lag, c, hs = 0;
+  int n = 0;
+  for (c = bq; (c + bq + 128) >> 8 <= SUBHI && (c + bq + 128) >> 8 < 127; c += bq) {
+    int k, k0 = (int)((c + 128) >> 8) + SUBG, k1 = (int)((c + bq + 128) >> 8) - SUBG, m = -32768, hp;
+    if ((c + 128) >> 8 < SUBLO || k1 < k0) continue;
+    for (k = k0; k <= k1; k++)
+      if (d[k] > m) m = d[k];
+    hp = sub_peak(d, c);
+    if (sub_peak(d, c + bq) > hp) hp = sub_peak(d, c + bq);
+    hs += hp - m;
+    n++;
+  }
+  return n < 2 ? 32767 : (int)(hs / n);
+}
+/* the level spectrum (dB Q8, bins 0 .. 128 of 15.6 Hz) of the lag search window's middle SUBN
+   samples, Hann, into e->w (the running sums are done with by then); 1 if made, -1 if silent */
+static int sub_spectrum(slim_enc_t *e, const int16_t *s) {
+  int16_t *re = e->w, *im = e->w + NW;
+  int i, m0 = (S4 - SUBN) / 2, sh = 0;
+  int32_t mx = 0;
+  for (i = 0; i < SUBN; i++) {
+    int32_t v = s[m0 + i] < 0 ? -(int32_t)s[m0 + i] : s[m0 + i];
+    if (v > mx) mx = v;
+  }
+  if (!mx) return -1;
+  while ((mx << sh) < 16384) sh++;
+  for (i = 0; i < NW; i++) {
+    int32_t w = 16384 - (cos256((i * 256 + SUBN / 2) / SUBN) >> 1);
+    re[i] = (int16_t)(i < SUBN ? ((((int32_t)s[m0 + i] << sh) * w + 16384) >> 15) : 0);
+    im[i] = 0;
+  }
+  fft256(re, im);
+  for (i = 0; i <= NW / 2; i++) re[i] = (int16_t)db_q8((uint32_t)((int32_t)re[i] * re[i] + (int32_t)im[i] * im[i]));
+  return 1;
+}
+#endif
+
 /* the lag search of one half: the candidates of h from the 4 kHz samples s[0..S4). The
    correlation at lag L is over a window of W4 samples centred with its shifted copy on the
    half: the cross term from every SUB2-th product, the two energies from running sums. */
@@ -376,6 +451,9 @@ static void lag_search(slim_enc_t *e, const int16_t *s, half_t *h) {
   int i, L, sh = 0, c, k;
   int32_t mx = 0;
   uint32_t acc = 0;
+#if SLIM_SUBH
+  int subok = SUBW ? 0 : -1;                                 /* the spectrum in e->w: 0 not yet, 1 made, -1 none */
+#endif
   for (i = 0; i < S4; i++) {
     int32_t v = s[i] < 0 ? -(int32_t)s[i] : s[i];
     if (v > mx) mx = v;
@@ -387,6 +465,9 @@ static void lag_search(slim_enc_t *e, const int16_t *s, half_t *h) {
   acc = cs[(S4 + W4) / 2] - cs[(S4 - W4) / 2];
   h->el2 = (int16_t)(acc ? (log2_q10(acc) >> 2) + 256 * sh : 0);   /* log2 of the energy, Q8 */
   h->nc = 0;
+#if SLIM_SUBH
+  h->nb = 0;
+#endif
   /* Mains hum is as periodic as a voice, but nearly all of it lies below 200 Hz: when the
      first difference of the window (-20 dB at 60 Hz, -2 dB at 500 Hz) holds less than
      2^-HUM of its energy, there is no voice to find a pitch for. */
@@ -429,6 +510,15 @@ static void lag_search(slim_enc_t *e, const int16_t *s, half_t *h) {
     lag = L * 16 + (den < 0 ? (int)((8 * (ym - yp)) / den) : 0);
     k = n;
     n = n - ((n * LAGW >> 10) * L) / (LMAX + 1);            /* lag taper: prefer the shorter period */
+#if SLIM_SUBH
+    if (n > h->nb) h->nb = (int16_t)n;
+    if (subok >= 0 && lag <= SUBML) {
+      int db;
+      if (!subok) subok = sub_spectrum(e, s);
+      db = subok > 0 ? sub_db(e->w, lag) : 32767;
+      if (db < SUBDB) n -= (int)(((int32_t)(SUBDB - db) * SUBW) >> 8);
+    }
+#endif
     c = h->nc;
     if (c == SL_NCAND) {                                     /* replace the weakest */
       for (c = 0, i = 1; i < SL_NCAND; i++)
@@ -446,6 +536,9 @@ static void viterbi(slim_enc_t *e, int32_t p) {
   int32_t cu, mn;
   for (j = 0; j < h->nc; j++)
     if (h->n[j] > best) best = h->n[j];
+#if SLIM_SUBH
+  if (SUBV) best = h->nb;
+#endif
   cu = VOB + best + ((TLW * h->tl) >> 8);
   if (e->pav_ok)                                             /* the talker's usual pitch is likelier */
     for (j = 0; j < h->nc; j++) {

@@ -177,3 +177,44 @@ are the PC build's, bit for bit.
   would give that back.
 - **SPI time** is taken from the pager's measured 34 µs a read; a cell's vectors are scattered
   through the codebook, so each is its own read.
+
+## Bluetooth headsets: `-DSLIM_SUBH=1`
+
+The UV-5R Mini codes a Bluetooth headset's microphone (HFP, CVSD at 8 kHz) with this encoder.
+A headset passes little below 300 Hz, so a low voice loses its first harmonics. Its first formant
+then rings near 350-450 Hz, the correlation at a third, a quarter or a fifth of the true period
+wins, and the lag taper favours it: a male voice is coded at three to five times its pitch.
+
+Measured on the 16 voices of set A (2026-12-08), pitch against pYIN on the clean original, as a
+share of voiced frames. "Headset" is a 300-3400 Hz band-pass (4th-order Butterworth) and then
+the Mini's own CVSD round trip; the band-pass alone gives the same numbers, so CVSD is not the
+cause.
+
+| | clean, slim | headset, full | headset, slim | headset, slim + SUBH |
+| --- | --- | --- | --- | --- |
+| over 1.6x high | 0.3 % | 1.2 % | 4.5 % | 1.2 % |
+| over 1.6x low | 0.3 % | 0.6 % | 0.7 % | 1.1 % |
+| over 20 % off | 1.1 % | 2.3 % | 6.1 % | 3.5 % |
+| voiced, coded unvoiced | 6.3 % | 12.5 % | 7.9 % | 8.3 % |
+
+PESQ-NB through the fixed decoder, scored against the headset-path input: 2.413 -> 2.535 over the
+16 voices (four male voices +0.26..+0.41, two female voices -0.05 and -0.08). On clean input the
+35-voice PESQ is flat (2.714 -> 2.713).
+
+**What it does.** A candidate lag of 250 Hz or more that would enter the Viterbi gets a level
+spectrum of its half (48 ms Hann window at 4 kHz, 256-point FFT, made once a half and only when
+such a candidate shows up). Between each two of its harmonics from 250 Hz to 1.8 kHz it finds the
+strongest bin, three bins clear of either harmonic; the mean margin of the harmonics over those
+peaks, under 6 dB, costs the candidate 60/1024 of a score point per dB. A true high voice has
+nothing between its harmonics; a fraction of a low voice's period has that voice's own harmonics
+there. Voicing still comes from the scores before the cost, so the test doesn't make frames
+unvoiced. Knobs 18-24 in the bench build (`SLIMFLAGS="-DSLIM_TUNE -DSLIM_SUBH=1"`).
+
+**Costs.** No new state beyond 2 bytes a half: the spectrum uses the lag search's scratch once its
+running sums are done. On the PC it adds about half to the encoder's instruction count (the extra
+FFT); the Mini runs the encoder at about a quarter of real time, the K6 at 94 %, so it stays off
+by default and the K6's bits are unchanged.
+
+**Not fixed.** A narrow first formant right on the second harmonic of a mid voice (220 Hz under a
+450 Hz formant) still doubles: nothing lies between the doubled candidate's harmonics but weak odd
+harmonics. Candidates below 250 Hz are not tested (testing them halved breathy female voices).
