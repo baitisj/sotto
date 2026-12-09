@@ -735,9 +735,46 @@ static int odd_peaks_clear(const spec_t *f, uint32_t w) {        /* w <= WO_HI, 
 }
 #endif
 
+#if SOTTO_FOLD
+/* frame t's 320 samples out of the ring (1 before the first sample, as the sums always took
+   them) and the running sums of their squares, so a lag's energies are two look-ups and only
+   the cross sum is a loop; the same integers as the per-sample sums */
+typedef struct {
+  int16_t x[MPITCH];
+  fx_acc q[MPITCH + 1];
+} nccf_win_t;
+
+static void nccf_win(const struct sotto_enc *e, int32_t t, nccf_win_t *w) {
+  int i;
+  int32_t s0 = t * NSAMP - (MPITCH - NSAMP), r = s0 < 0 ? 0 : s0 % XHN;
+  fx_acc q = 0;
+  for (i = 0; i < MPITCH; i++) {
+    int32_t v;
+    if (s0 + i < 0) v = 1;
+    else {
+      v = e->xh[r];
+      if (++r == XHN) r = 0;
+    }
+    w->x[i] = (int16_t)v;
+    w->q[i] = q;
+    q += (fx_acc)v * v;
+  }
+  w->q[MPITCH] = q;
+}
+
+/* lag P's cross sum and the two energies, as the per-sample loop summed them */
+static void nccf_sums(const nccf_win_t *w, int P, fx_acc *ab, fx_acc *aa, fx_acc *bb) {
+  int i;
+  fx_acc s = 0;
+  for (i = 0; i < MPITCH - P; i++) s += (fx_acc)w->x[i] * w->x[i + P];
+  *ab = s, *aa = w->q[MPITCH - P], *bb = w->q[MPITCH] - w->q[P];
+}
+
+#endif
+
 /* candidates and costs of frame t */
 #if SOTTO_UP && SOTTO_FOLD
-static int32_t nccf_q15(const struct sotto_enc *e, int32_t t, uint32_t per);
+static int32_t nccf_q15(const nccf_win_t *w, uint32_t per);
 static uint32_t recip48(uint32_t x);
 #endif
 
@@ -772,6 +809,10 @@ static void frame_costs(struct sotto_enc *e, int32_t t, int has_next) {
   }
   f->cost[0] = NAT(-0.5) + NAT(1.0) * (f->v0 > 0);
   int32_t lo[NCAND], lomin = 0;
+#if SOTTO_UP && SOTTO_FOLD
+  nccf_win_t win;
+  int have_win = 0;
+#endif
   for (c = 0; c < f->nc; c++) {
     uint32_t w = f->cand[c];
     f->lnc[c] = ln_wo(w);
@@ -786,7 +827,8 @@ static void frame_costs(struct sotto_enc *e, int32_t t, int has_next) {
     if (SOTTO_LOW_RANK) cst += lo[c] - lomin;
 #if SOTTO_UP && SOTTO_FOLD
     if ((UP_ODD_MAX_WO && w > UP_ODD_MAX_WO) || !odd_peaks_clear(sp, w)) {   /* 1.5 (nccf(2 w or 3 w) - 0.5) */
-      int32_t n2 = nccf_q15(e, t, recip48(2 * w)), n3 = nccf_q15(e, t, recip48(3 * w));
+      if (!have_win) nccf_win(e, t, &win), have_win = 1;     /* frame t's samples, once a frame */
+      int32_t n2 = nccf_q15(&win, recip48(2 * w)), n3 = nccf_q15(&win, recip48(3 * w));
       int32_t nm = n2 > n3 ? n2 : n3;
       if (nm > 16384) cst += 3 * (nm - 16384);
     }
@@ -1100,17 +1142,15 @@ static void emit(struct sotto_enc *e, int cls, uint32_t wo_o);
 /* sinusoid.nccf(frame t's 320 samples, period) >= thr (Q8), period as Q16 samples: true when
    either whole lag next to the period reaches it. Sums at 15 bits, so products fit 40 bits. */
 static int nccf_ge(const struct sotto_enc *e, int32_t t, uint32_t per, int32_t thr_q8) {
-  int c, i;
+  int c;
   if (per < ((uint32_t)2 << 16)) return thr_q8 <= 0;
-  int32_t s0 = t * NSAMP - (MPITCH - NSAMP);
+  nccf_win_t w;
+  nccf_win(e, t, &w);
   for (c = 0; c < 2; c++) {
     int P = (int)(c ? (per + 65535u) >> 16 : per >> 16);
-    fx_acc ab = 0, aa = 0, bb = 0;
-    for (i = 0; i < MPITCH - P; i++) {
-      int32_t ia = s0 + i, ib = s0 + i + P;
-      int32_t a = ia < 0 ? 1 : e->xh[ia % XHN], b = ib < 0 ? 1 : e->xh[ib % XHN];
-      ab += (fx_acc)a * b, aa += (fx_acc)a * a, bb += (fx_acc)b * b;
-    }
+    fx_acc ab, aa, bb;
+    if (c && P == (int)(per >> 16)) break;                 /* a whole period: the same lag twice */
+    nccf_sums(&w, P, &ab, &aa, &bb);
     if (ab <= 0 || aa == 0 || bb == 0) {
       if (thr_q8 <= 0) return 1;
       continue;
@@ -1139,19 +1179,15 @@ static uint32_t isqrt64(uint64_t v) {
 
 /* sinusoid.nccf(frame t's 320 samples, period), Q15 (0 when not positive), period as Q16
    samples; the larger at the two whole lags next to it, at 15-bit precision (nccf_ge) */
-static int32_t nccf_q15(const struct sotto_enc *e, int32_t t, uint32_t per) {
-  int c, i;
+static int32_t nccf_q15(const nccf_win_t *w, uint32_t per) {
+  int c;
   int32_t best = 0;
   if (per < ((uint32_t)2 << 16)) return 0;
-  int32_t s0 = t * NSAMP - (MPITCH - NSAMP);
   for (c = 0; c < 2; c++) {
     int P = (int)(c ? (per + 65535u) >> 16 : per >> 16);
-    fx_acc ab = 0, aa = 0, bb = 0;
-    for (i = 0; i < MPITCH - P; i++) {
-      int32_t ia = s0 + i, ib = s0 + i + P;
-      int32_t a = ia < 0 ? 1 : e->xh[ia % XHN], b = ib < 0 ? 1 : e->xh[ib % XHN];
-      ab += (fx_acc)a * b, aa += (fx_acc)a * a, bb += (fx_acc)b * b;
-    }
+    fx_acc ab, aa, bb;
+    if (c && P == (int)(per >> 16)) break;                 /* a whole period: the same lag twice */
+    nccf_sums(w, P, &ab, &aa, &bb);
     if (ab <= 0 || aa == 0 || bb == 0) continue;
     fx_acc m = aa > bb ? aa : bb;
     int sh = 0;
