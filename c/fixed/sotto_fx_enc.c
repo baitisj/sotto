@@ -446,10 +446,15 @@ static int nlp_bin(struct sotto_enc *e) {
     }
     for (i = 0; i < NSAMP; i += 5) {                          /* only the samples the decimation keeps */
       const int16_t *h = zh + i, *l = zl + i;
-      fx_acc a = 0, al = 0;
+      fx_acc a = 0;
+#ifdef FX_WIDE_MUL
+      for (j = 0; j < 48; j++) a += (fx_acc)FX_JOIN((int32_t)h[j], l[j]) * fx_nlp_fir[j];   /* the same sum in one */
+#else
+      fx_acc al = 0;
       for (j = 0; j < 48; j++) a += (fx_acc)h[j] * fx_nlp_fir[j];
       for (j = 0; j < 48; j++) al += (fx_acc)l[j] * fx_nlp_fir[j];
       a = FX_JOIN(a, al);
+#endif
       FX_ACC_CHECK(a);
       e->sq[(MPITCH - NSAMP + i) / 5] = fx_rshr(a, 15);
     }
