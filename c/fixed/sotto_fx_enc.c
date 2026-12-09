@@ -1242,7 +1242,7 @@ static uint32_t isqrt64(uint64_t v) {
   return (uint32_t)r;
 }
 
-/* sinusoid.nccf(frame t's 320 samples, period), Q15 (0 when not positive), period as Q16
+/* sinusoid.nccf(frame t's 320 samples, period), Q15 (0 when not above 0.5), period as Q16
    samples; the larger at the two whole lags next to it, at 15-bit precision (nccf_ge) */
 static int32_t nccf_q15(const nccf_win_t *w, uint32_t per) {
   int c;
@@ -1259,6 +1259,9 @@ static int32_t nccf_q15(const nccf_win_t *w, uint32_t per) {
     while ((m >> sh) >= ((fx_acc)1 << 15)) sh++;
     int64_t a2 = aa >> sh, b2 = bb >> sh, x = ab >> sh;
     if (a2 == 0 || b2 == 0) continue;
+    /* r <= 0.5 is taken as 0, which frame_costs, the only caller, treats alike (it adds a cost
+       only above 0.5): floor(sqrt(N / D)) <= 16384 <=> N < 16385^2 D, no division needed */
+    if (((uint64_t)(x * x) << 30) < (uint64_t)16385 * 16385 * (uint64_t)(a2 * b2)) continue;
     uint64_t r2 = ((uint64_t)(x * x) << 30) / (uint64_t)(a2 * b2);   /* r^2, Q30 */
     int32_t r = (int32_t)isqrt64(r2);                                   /* Q15 */
     if (r > 32768) r = 32768;
