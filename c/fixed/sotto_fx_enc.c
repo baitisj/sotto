@@ -1404,7 +1404,14 @@ void sotto_enc_destroy(struct sotto_enc *e) { free(e); }
 unsigned sotto_fx_enc_bytes(void) { return (unsigned)(sizeof(struct sotto_enc) + FX_ENC_SCRATCH * sizeof(int32_t)); }
 unsigned sotto_fx_enc_shared_bytes(void) { return (unsigned)sizeof(struct sotto_enc); }
 
-static void analyse_10ms(struct sotto_enc *e, const short *x) {
+/* The 10 ms analysis up to the pitch track's step; nonzero when a frame is due for its decision.
+   Kept out of line so that its stack (the spectrum and pitch work, about 3 KB on a small core) is
+   given back before the decision's (about 4 KB) is taken: the UV-5R Mini runs this encoder from
+   a RAM module on an 8 KB stack (blowfang mod/hsfull.c). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static int analyse_front(struct sotto_enc *e, const short *x) {
   int i;
   memmove(e->hist, e->hist + NSAMP, (HIST - NSAMP) * sizeof(int16_t));
   for (i = 0; i < NSAMP; i++) e->hist[HIST - NSAMP + i] = x[i];
@@ -1442,8 +1449,15 @@ static void analyse_10ms(struct sotto_enc *e, const short *x) {
     frame_costs(e, a - 1, 1);
     FX_PROF(4, 0);
     viterbi_step(e, a - 1);
+    return a - 1 - LAG >= 0;
+  }
+  return 0;
+}
+
+static void analyse_10ms(struct sotto_enc *e, const short *x) {
+  if (analyse_front(e, x)) {
     FX_PROF(5, 1);
-    if (a - 1 - LAG >= 0) decide_from(e, e->n_dec++, a - 1);
+    decide_from(e, e->n_dec++, e->n_an - 2);
     FX_PROF(5, 0);
   }
 }
