@@ -355,9 +355,47 @@ static void fx_nlp_dft(const int16_t *x, const int16_t *cos512, int32_t *rr, int
   }
 }
 #else
+/* Bins k and 128 - k from one pass: with C = cos512 and i = k n mod 512, bin 128 - k's
+   cosine at n is C[128 n - i] and its sine C[128 n - i - 128]; by n mod 4 these are
+   C[i], C[i - 128], -C[i], -C[i - 128] and -C[i + 128] ... , so the four sums of each
+   residue class of n give both bins. C[-j] = C[j] for every j and C[j + 256] = -C[j] except
+   at j = 0 and 256, where the table's C[256] = -32768 against C[0] = 32767 makes it
+   -C[j] - 1: those terms (k n a multiple of 128) are put right one by one. The sums are the
+   same integers as the direct loop's, so the bins are too. */
+static void nlp_dft_pair(const int16_t *x, const int16_t *c, int k, int32_t *rr, int32_t *qq) {
+  fx_acc R[4], Q[4], cr = 0, cq = 0;
+  int n, m, step = 128 / (k & -k);                        /* k n = 0 mod 128 every step samples */
+  for (m = 0; m < 4; m++) {
+    fx_acc r = 0, q = 0;
+    unsigned i = (unsigned)(k * m) & 511u, d = 4u * (unsigned)k;
+    for (n = m; n < 64; n += 8) {                         /* two a pass, so the loop costs less */
+      unsigned j = (i + d) & 511u;
+      r += (fx_acc)x[n] * c[i] + (fx_acc)x[n + 4] * c[j];
+      q += (fx_acc)x[n] * c[(i - 128u) & 511u] + (fx_acc)x[n + 4] * c[(j - 128u) & 511u];
+      i = (j + d) & 511u;
+    }
+    R[m] = r, Q[m] = q;
+  }
+  for (n = step; n < 64; n += step) {                     /* n = 0: i = 0 in class 0, nothing to put right */
+    unsigned i = (unsigned)(k * n) & 511u;
+    int cl = n & 3, odd = (i & 128u) != 0;                /* i in {128, 384} or {0, 256} */
+    if ((cl == 0 && odd) || (cl == 3 && !odd)) cq -= x[n];
+    if ((cl == 2 && !odd) || (cl == 3 && odd)) cr -= x[n];
+  }
+  fx_acc r1 = R[0] + R[1] + R[2] + R[3], q1 = Q[0] + Q[1] + Q[2] + Q[3];
+  fx_acc r2 = R[0] + Q[1] - R[2] - Q[3] + cr, q2 = R[1] - Q[0] + Q[2] - R[3] + cq;
+  FX_ACC_CHECK(r1); FX_ACC_CHECK(q1); FX_ACC_CHECK(r2); FX_ACC_CHECK(q2);
+  rr[k] = fx_rshr(r1, 15), qq[k] = fx_rshr(q1, 15);
+  rr[128 - k] = fx_rshr(r2, 15), qq[128 - k] = fx_rshr(q2, 15);
+}
 static void fx_nlp_dft(const int16_t *x, const int16_t *cos512, int32_t *rr, int32_t *qq, int k0, int k1) {
   int k, n;
   for (k = k0; k < k1; k++) {
+    int k2 = 128 - k;
+    if (k2 >= k0 && k2 < k1 && k != 64) {
+      if (k < 64) nlp_dft_pair(x, cos512, k, rr, qq);   /* both bins; 128 - k is then skipped */
+      continue;
+    }
     fx_acc r = 0, q = 0;
     for (n = 0; n < 64; n++) {
       int i = (k * n) & 511;
@@ -646,20 +684,31 @@ static uint32_t refine(const spec_t *f, uint32_t wo, uint32_t wo_max) {
   int s, i;
   static const uint32_t span[2] = {(uint32_t)5 << 16, (uint32_t)1 << 16}, step[2] = {(uint32_t)1 << 16, (uint32_t)1 << 14};
   static const int np[2] = {11, 9};
-  uint32_t p0 = recip48(wo);
+  uint32_t p0 = recip48(wo), pa = p0 - span[0];
+  fx_acc E0[11];                                            /* the first stage's sums, at pa + i */
+  int L0 = (int)(p0 >> 17);
   for (s = 0; s < 2; s++) {
     int L = (int)(p0 >> 17);                                /* floor(pi / Wo) */
     fx_acc best = -1;
     uint32_t pbest = p0;
     for (i = 0; i < np[s]; i++) {
       uint32_t p = p0 - span[s] + (uint32_t)i * step[s], w;
-      FX_PROF(14, 1);
-      w = recip48(p);
-      FX_PROF(14, 0);
-      int mx = L;                                           /* bins < 256 for m <= mx */
-      while (mx > 0 && (uint32_t)mx * w >= ((uint32_t)256 << 23) - ((uint32_t)1 << 22)) mx--;
-      fx_acc E = fx_hsum(f->p, w + ((uint32_t)1 << 22), w, mx);   /* m w + 1/2 bin: round(m w / 2^23) */
-      FX_ACC_CHECK(E);
+      fx_acc E;
+      /* the second stage's whole periods were summed by the first when they lie in its span
+         and the harmonic count is the same: the same sums, taken again */
+      uint32_t k = (p - pa) >> 16;
+      if (s == 1 && ((p - pa) & 0xFFFFu) == 0 && k < 11 && L == L0) {   /* p < pa wraps: k >= 11 */
+        E = E0[k];
+      } else {
+        FX_PROF(14, 1);
+        w = recip48(p);
+        FX_PROF(14, 0);
+        int mx = L;                                         /* bins < 256 for m <= mx */
+        while (mx > 0 && (uint32_t)mx * w >= ((uint32_t)256 << 23) - ((uint32_t)1 << 22)) mx--;
+        E = fx_hsum(f->p, w + ((uint32_t)1 << 22), w, mx);  /* m w + 1/2 bin: round(m w / 2^23) */
+        FX_ACC_CHECK(E);
+        if (s == 0) E0[i] = E;
+      }
       if (E > best) best = E, pbest = p;
     }
     p0 = pbest;
@@ -793,6 +842,9 @@ static void frame_costs(struct sotto_enc *e, int32_t t, int has_next) {
       if (j == 3 && base < 112742892u) continue;              /* base / 3 below 70 Hz */
       uint32_t w0 = j == 0 ? base : j == 1 ? base * 2 : j == 2 ? (base + 1) >> 1 : (base + 1) / 3;   /* base < 2^28 */
       uint32_t w0c = w0 < WO_MIN ? WO_MIN : w0 > WO_HI ? WO_HI : (uint32_t)w0;
+      /* refine() moves the period at most 6 samples down: when even that is below 70 Hz, its
+         answer would be dropped below, so it isn't asked */
+      if (!(dd[i] == 0 && j == 0) && recip48(recip48(w0c) - ((uint32_t)6 << 16)) < 37580964u) continue;
       FX_PROF(8, 1);
       uint32_t w = refine(sp, w0c, WO_HI);
       FX_PROF(8, 0);
