@@ -1294,11 +1294,17 @@ static int32_t nccf_q15(const nccf_win_t *w, uint32_t per) {
     int P = (int)(per >> 16), n = MPITCH - P, i;
     const int16_t *x = w->x, *y = w->x + P;
     fx_acc s0 = 0, s1 = 0;
-    if (per & 0xFFFFu) {
-      for (i = 0; i < n - 1; i++) s0 += (fx_acc)x[i] * y[i], s1 += (fx_acc)x[i] * y[i + 1];
+    if (per & 0xFFFFu) {                                    /* two samples a pass, so the loop costs less */
+      for (i = 0; i + 1 < n - 1; i += 2) {
+        s0 += (fx_acc)x[i] * y[i] + (fx_acc)x[i + 1] * y[i + 1];
+        s1 += (fx_acc)x[i] * y[i + 1] + (fx_acc)x[i + 1] * y[i + 2];
+      }
+      for (; i < n - 1; i++) s0 += (fx_acc)x[i] * y[i], s1 += (fx_acc)x[i] * y[i + 1];
       s0 += (fx_acc)x[n - 1] * y[n - 1];
-    } else
-      for (i = 0; i < n; i++) s0 += (fx_acc)x[i] * y[i];
+    } else {
+      for (i = 0; i + 1 < n; i += 2) s0 += (fx_acc)x[i] * y[i] + (fx_acc)x[i + 1] * y[i + 1];
+      if (i < n) s0 += (fx_acc)x[i] * y[i];
+    }
     ab2[0] = s0, ab2[1] = s1;
   }
   for (c = 0; c < 2; c++) {
