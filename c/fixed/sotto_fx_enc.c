@@ -95,6 +95,12 @@
 #define SOTTO_FOLD 0
 #endif
 #endif
+/* -DSOTTO_SHAPE_SEARCH=0: no shape search in the encoder at all, as if no_shape were always
+   set (sotto_enc_set_no_shape): for a build whose own coder quantizes the shapes (sotto 1200,
+   the slim coder), so neither the search nor its codebook energies are linked */
+#ifndef SOTTO_SHAPE_SEARCH
+#define SOTTO_SHAPE_SEARCH 1
+#endif
 #define FOLD_MAXRUN 12
 #define NCAND 10
 #define NST (NCAND + 1)
@@ -1118,7 +1124,7 @@ fx_acc fx_shape_err(const int32_t *c, const int32_t *rec) {
   return d;
 }
 
-#if SOTTO_WPICK
+#if SOTTO_WPICK && SOTTO_SHAPE_SEARCH
 /* 10^(-x / 40) for x = 0..40 dB, Q12: vocoder_lab.shape_weights (gamma 0.5, floor 40 dB) */
 static const int16_t wpick_w[41] = {
   4096, 3867, 3651, 3446, 3254, 3072, 2900, 2738, 2584, 2440, 2303, 2175, 2053, 1938,
@@ -1146,6 +1152,7 @@ static fx_acc wpick_err(const int32_t *c, const int32_t *rec, const int16_t *w) 
 }
 #endif
 
+#if SOTTO_SHAPE_SEARCH
 /* M-best multistage search over every stage; c in dB Q16, rk the frame's rate-K envelope (dB
    Q8, for the weighted pick); hv: scratch for 512 values */
 static void msvq_search(const int32_t *c, const int32_t *rk, int16_t *idx, int32_t *hv) {
@@ -1176,6 +1183,7 @@ static void msvq_search(const int32_t *c, const int32_t *rk, int16_t *idx, int32
   }
   memcpy(idx, path[best], fx_cb_stages * sizeof(int16_t));
 }
+#endif
 
 /* envelope (dB Q8) at f (Hz Q4), as the decoder's */
 static int32_t env_at(const int32_t *rk, int32_t f) {
@@ -1418,7 +1426,9 @@ static void decide(struct sotto_enc *e, int32_t t, int k) {
     }
     memcpy(e->c_e, c, sizeof e->c_e);
     FX_PROF(6, 1);
+#if SOTTO_SHAPE_SEARCH
     if (!e->no_shape) msvq_search(c, rk, e->idx_e, e->re);   /* e->re is free here */
+#endif
     FX_PROF(6, 0);
     e->wo_e = wo;
     /* v3.6: energy of the envelope at the harmonics */
@@ -1456,7 +1466,7 @@ static void emit(struct sotto_enc *e, int cls, uint32_t wo_o) {
   put_bits(out, &pos, code, 2);
   put_bits(out, &pos, wi, 7);
   put_bits(out, &pos, ei, 5);
-  for (s = 0; s < fx_cb_stages; s++) put_bits(out, &pos, e->no_shape ? 0 : e->idx_e[s], fx_cb_bits[s]);
+  for (s = 0; s < fx_cb_stages; s++) put_bits(out, &pos, !SOTTO_SHAPE_SEARCH || e->no_shape ? 0 : e->idx_e[s], fx_cb_bits[s]);
   qp->code = (int16_t)code;
   qp->wi = (int16_t)(a == 0 && b != 0 ? wo_index(wo_o) : wi);
   qp->ei = (int16_t)ei;
