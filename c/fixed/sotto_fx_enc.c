@@ -101,6 +101,13 @@
 #ifndef SOTTO_SHAPE_SEARCH
 #define SOTTO_SHAPE_SEARCH 1
 #endif
+/* -DSOTTO_SQUISH=mask, "sotto squish": cheaper analysis for small cores, which changes the
+   bits (default 0, none): 1 the NLP pitch search every other 10 ms block (the other keeps the
+   last bin; the filter runs every block); 2 frames t - 1 and t + 1 give the tracker their own
+   estimate only, not twice and half of it */
+#ifndef SOTTO_SQUISH
+#define SOTTO_SQUISH 0
+#endif
 #define FOLD_MAXRUN 12
 #define NCAND 10
 #define NST (NCAND + 1)
@@ -466,6 +473,12 @@ static int nlp_bin(struct sotto_enc *e) {
     }
   }
   FX_PROF(29, 0);
+  int cbin = e->prev_bin;
+#if SOTTO_SQUISH & 1
+  if (e->n_an & 1) {                                        /* squish: the search every other block */
+#else
+  {
+#endif
   /* decimate by 5 (aligning the four blocks' exponents), window, normalise to 15 bits */
   int shx = e->blk[0];
   for (b = 1; b < 4; b++)
@@ -502,7 +515,7 @@ static int nlp_bin(struct sotto_enc *e) {
     if (P[k] > gmax) gmax = P[k], gbin = k;
   /* sub-multiples: prefer a lower pitch peak that is a local maximum above a threshold,
      a lower threshold near the previous frame's estimate */
-  int cbin = gbin;
+  cbin = gbin;
   for (mult = 2; gbin / mult >= 16; mult++) {
     int b = gbin / mult, bmin = fx_nlp_bmin[b], bmax = fx_nlp_bmax[b];
     if (bmin < 16) bmin = 16;
@@ -514,6 +527,7 @@ static int nlp_bin(struct sotto_enc *e) {
     /* lmax > 0.3 gmax, or 0.15 gmax near the previous estimate */
     if ((near ? 20 * lmax > 3 * gmax : 10 * lmax > 3 * gmax) && lmax > P[lbin - 1] && lmax > P[lbin + 1])
       cbin = lbin;
+  }
   }
   e->prev_bin = (int16_t)cbin;
   memmove(e->sq, e->sq + NSAMP / 5, (MPITCH - NSAMP) / 5 * sizeof(int32_t));
@@ -849,7 +863,7 @@ static void frame_costs(struct sotto_enc *e, int32_t t, int has_next) {
     int32_t u = t + dd[i];
     if (u < 0 || (dd[i] == 1 && !has_next)) continue;
     uint32_t base = R(e, u)->wo0;
-    for (j = 0; j < (dd[i] == 0 ? N_MU : 3); j++) {
+    for (j = 0; j < (dd[i] == 0 ? N_MU : (SOTTO_SQUISH & 2) ? 1 : 3); j++) {
       if (j == 3 && base < 112742892u) continue;              /* base / 3 below 70 Hz */
       uint32_t w0 = j == 0 ? base : j == 1 ? base * 2 : j == 2 ? (base + 1) >> 1 : (base + 1) / 3;   /* base < 2^28 */
       uint32_t w0c = w0 < WO_MIN ? WO_MIN : w0 > WO_HI ? WO_HI : (uint32_t)w0;
