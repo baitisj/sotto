@@ -280,9 +280,15 @@ static int spectrum_fft(struct sotto_enc *e, const int16_t *buf) {
       while ((mx << (1 - s)) < ((uint32_t)1 << 23)) s--;
   }
   /* Codec 2 centres the window on the time origin: samples 160..298 at 0.., 21..159 at the end */
-  for (i = 0; i < 278; i++) {
-    int n = 21 + i;                                           /* buffer index */
-    re[n >= 160 ? n - 160 : 512 - 160 + n] = s > 0 ? fx_rshr32(x[i], s) : (int32_t)((uint32_t)x[i] << -s);
+  {                                                           /* buffer index n = 21 + i: n < 160 at i < 139 */
+    int32_t *lo = re + 512 - 160 + 21;                     /* n >= 160 goes to re[i - 139] */
+    if (s > 0) {
+      for (i = 0; i < 139; i++) lo[i] = fx_rshr32(x[i], s);
+      for (; i < 278; i++) re[i - 139] = fx_rshr32(x[i], s);
+    } else {
+      for (i = 0; i < 139; i++) lo[i] = (int32_t)((uint32_t)x[i] << -s);
+      for (; i < 278; i++) re[i - 139] = (int32_t)((uint32_t)x[i] << -s);
+    }
   }
   FX_PROF(15, 1);
   fx_rfft_pack(re, im, 256);                                  /* real input: a 256-point FFT */
@@ -315,9 +321,11 @@ static void spectrum_keep(struct sotto_enc *e, const int32_t *re, const int32_t 
     if (s2 == 0)
       while (s2 > -15 && (m2 << (1 - s2)) <= 32767) s2--;
   }
-  fx_bins_to16(re, im, sw, NB, s2);
   while ((m2 >> t16) >= ((uint32_t)1 << 16) - 1) t16++;    /* rounding may add one */
+  while ((m2 >> t) >= ((uint32_t)1 << 19) - 1) t++;        /* rounding may add one */
   memset(q, 0, sizeof e->swq[0]);
+#if defined(__TMS320C55X__) && !defined(FX_BINS_C)
+  fx_bins_to16(re, im, sw, NB, s2);                         /* c55x/bins.asm */
   for (i = 0; i < 2 * NB; i++) {
     int32_t x = i & 1 ? im[i >> 1] : re[i >> 1], v = t16 ? fx_rshr32(x, t16) : x, d = v - sw_base(sw[i], t16, s2);
     unsigned code = d >= -1 && d <= 1 ? (unsigned)(d + 1) : 3u;
@@ -326,11 +334,30 @@ static void spectrum_keep(struct sotto_enc *e, const int32_t *re, const int32_t 
 #endif
     q[i >> 4] |= code << (2 * (i & 15));
   }
+  fx_acc pm = fx_bins_pow_max(re, im, NB, t);
+#else
+  /* fx_bins_to16, the codes and fx_bins_pow_max in one pass over the bins: the same values */
+  fx_acc pm = 0;
+  for (i = 0; i < 2 * NB; i++) {
+    int32_t x = i & 1 ? im[i >> 1] : re[i >> 1];
+    int16_t w = (int16_t)(s2 > 0 ? fx_rshr32(x, s2) : (int32_t)((uint32_t)x << -s2));
+    int32_t v = t16 ? fx_rshr32(x, t16) : x, d = v - sw_base(w, t16, s2);
+    unsigned code = d >= -1 && d <= 1 ? (unsigned)(d + 1) : 3u;
+#ifdef FX_CHECK
+    if (sw_level(w, code, t16, s2) != v) abort();
+#endif
+    sw[i] = w;
+    q[i >> 4] |= code << (2 * (i & 15));
+    if (i & 1) {
+      int32_t a = t ? fx_rshr32(re[i >> 1], t) : re[i >> 1], c = t ? fx_rshr32(x, t) : x;
+      fx_acc pq = fx_sq32(a) + fx_sq32(c);
+      if (pq > pm) pm = pq;
+    }
+  }
+#endif
   e->sexp[r] = (int16_t)s;
   e->st16[r] = (int16_t)t16;
   e->ss2[r] = (int16_t)s2;
-  while ((m2 >> t) >= ((uint32_t)1 << 19) - 1) t++;        /* rounding may add one */
-  fx_acc pm = fx_bins_pow_max(re, im, NB, t);
   while ((pm >> sp) >= ((fx_acc)1 << 31)) sp++;
   fx_bins_pow(re, im, p, NB, t, sp, sp ? (uint32_t)1 << (sp - 1) : 0);
 }
@@ -1261,12 +1288,23 @@ static uint32_t isqrt64(uint64_t v) {
 static int32_t nccf_q15(const nccf_win_t *w, uint32_t per) {
   int c;
   int32_t best = 0;
+  fx_acc ab2[2];
   if (per < ((uint32_t)2 << 16)) return 0;
+  {                                                         /* both lags' cross sums in one pass */
+    int P = (int)(per >> 16), n = MPITCH - P, i;
+    const int16_t *x = w->x, *y = w->x + P;
+    fx_acc s0 = 0, s1 = 0;
+    if (per & 0xFFFFu) {
+      for (i = 0; i < n - 1; i++) s0 += (fx_acc)x[i] * y[i], s1 += (fx_acc)x[i] * y[i + 1];
+      s0 += (fx_acc)x[n - 1] * y[n - 1];
+    } else
+      for (i = 0; i < n; i++) s0 += (fx_acc)x[i] * y[i];
+    ab2[0] = s0, ab2[1] = s1;
+  }
   for (c = 0; c < 2; c++) {
     int P = (int)(c ? (per + 65535u) >> 16 : per >> 16);
-    fx_acc ab, aa, bb;
+    fx_acc ab = ab2[c], aa = w->q[MPITCH - P], bb = w->q[MPITCH] - w->q[P];   /* as nccf_sums */
     if (c && P == (int)(per >> 16)) break;                 /* a whole period: the same lag twice */
-    nccf_sums(w, P, &ab, &aa, &bb);
     if (ab <= 0 || aa == 0 || bb == 0) continue;
     fx_acc m = aa > bb ? aa : bb;
     int sh = 0;
