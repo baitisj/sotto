@@ -509,12 +509,7 @@ void fx_hfit_sums(const int16_t *sw, const int16_t *w, int nb, fx_acc out[3]) {
 fx_acc fx_hfit_err(const int16_t *sw, const int16_t *w, int nb, int32_t ar, int32_t ai) {
   int i;
   fx_acc err = 0;
-  for (i = 0; i + 1 < nb; i += 2) {         /* two bins a pass, so the loop costs less */
-    int32_t er = sw[2 * i] - fx_rshr(fx_mul32x16(ar, w[i]), 15), ei = sw[2 * i + 1] - fx_rshr(fx_mul32x16(ai, w[i]), 15);
-    int32_t fr = sw[2 * i + 2] - fx_rshr(fx_mul32x16(ar, w[i + 1]), 15), fi = sw[2 * i + 3] - fx_rshr(fx_mul32x16(ai, w[i + 1]), 15);
-    err += fx_sq32(er) + fx_sq32(ei) + fx_sq32(fr) + fx_sq32(fi);
-  }
-  if (i < nb) {
+  for (i = 0; i < nb; i++) {
     int32_t er = sw[2 * i] - fx_rshr(fx_mul32x16(ar, w[i]), 15), ei = sw[2 * i + 1] - fx_rshr(fx_mul32x16(ai, w[i]), 15);
     err += fx_sq32(er) + fx_sq32(ei);
   }
