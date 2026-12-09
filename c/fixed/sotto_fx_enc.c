@@ -1334,7 +1334,13 @@ static uint32_t refine_kept(const struct sotto_enc *e, int32_t t, uint32_t wo) {
   return refine(&sp, wo < WO_MIN ? WO_MIN : wo > WO_HI ? WO_HI : wo, WO_HI);
 }
 
-/* sinusoid.fold_subharmonics, one decided frame at a time (c/sotto.c fold_step) */
+/* sinusoid.fold_subharmonics, one decided frame at a time (c/sotto.c fold_step). Kept out of
+   line: inlined into decide on the UV-5R Mini (pi32v2-llvm 23.1.6-2 -Os, LTO), wd's 64-bit
+   widening went to a stack pair whose high word was never written, and that word then served
+   as the zero of the 64-bit compares below (blowfang radios/uv5rmini, plain mod/hsfull.c). */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 static uint32_t fold_step(struct sotto_enc *e, int32_t t, uint32_t wd, int vo) {
   uint32_t out = wd;
   int held = 0;
