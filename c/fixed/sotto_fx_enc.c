@@ -402,6 +402,9 @@ static void fx_nlp_dft(const int16_t *x, const int16_t *cos512, int32_t *rr, int
    at j = 0 and 256, where the table's C[256] = -32768 against C[0] = 32767 makes it
    -C[j] - 1: those terms (k n a multiple of 128) are put right one by one. The sums are the
    same integers as the direct loop's, so the bins are too. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 static void nlp_dft_pair(const int16_t *x, const int16_t *c, int k, int32_t *rr, int32_t *qq) {
   fx_acc R[4], Q[4], cr = 0, cq = 0;
   int n, m, step = 128 / (k & -k);                        /* k n = 0 mod 128 every step samples */
@@ -428,6 +431,9 @@ static void nlp_dft_pair(const int16_t *x, const int16_t *c, int k, int32_t *rr,
   rr[k] = fx_rshr(r1, 15), qq[k] = fx_rshr(q1, 15);
   rr[128 - k] = fx_rshr(r2, 15), qq[128 - k] = fx_rshr(q2, 15);
 }
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
 static void fx_nlp_dft(const int16_t *x, const int16_t *cos512, int32_t *rr, int32_t *qq, int k0, int k1) {
   int k, n;
   for (k = k0; k < k1; k++) {
