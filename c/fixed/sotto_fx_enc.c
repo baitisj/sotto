@@ -104,7 +104,8 @@
 /* -DSOTTO_SQUISH=mask, "sotto squish": cheaper analysis for small cores, which changes the
    bits (default 0, none): 1 the NLP pitch search every other 10 ms block (the other keeps the
    last bin; the filter runs every block); 2 frames t - 1 and t + 1 give the tracker their own
-   estimate only, not twice and half of it */
+   estimate only, not twice and half of it; 4 (with 1) also searches a skipped block whose
+   level jumps by SQUISH_WAKE block-shift steps (an onset; off by default, a small pitch gain) */
 #ifndef SOTTO_SQUISH
 #define SOTTO_SQUISH 0
 #endif
@@ -508,7 +509,11 @@ static int nlp_bin(struct sotto_enc *e) {
   FX_PROF(29, 0);
   int cbin = e->prev_bin;
 #if SOTTO_SQUISH & 1
-  if (e->n_an & 1) {                                        /* squish: the search every other block */
+#ifndef SQUISH_WAKE
+#define SQUISH_WAKE 2                   /* blk[] steps are 3 dB of block peak power */
+#endif
+  /* squish: the search every other block; with 4, also on a block whose level jumps (an onset) */
+  if ((e->n_an & 1) || ((SOTTO_SQUISH & 4) && e->blk[3] >= e->blk[2] + SQUISH_WAKE)) {
 #else
   {
 #endif
@@ -700,6 +705,13 @@ static int c2_voicing(const spec_t *f, uint32_t wo) {
     A2[m] = p;
     edge += 2 * (fx_uacc)wo;
   }
+  fx_acc lo = 0, hi = 0;
+  for (l = 1; l <= L / 2; l++) lo += A2[l];
+  for (l = L / 2; l <= L; l++) hi += A2[l];
+  /* the band ratios alone settle these, whatever the SNR test below says, so its harmonic
+     fits are skipped (the same answer) */
+  if (gt_mul(lo, 1, hi, 10)) return 1;
+  if (gt_mul(hi, 1, lo, 10) || (gt_mul(hi, 65536, lo, 164619) && wo <= 32212254u)) return 0;
   int l1 = L / 4;
   fx_acc sig = 0, err = 0;
   for (l = 1; l <= l1; l++) {
@@ -707,9 +719,6 @@ static int c2_voicing(const spec_t *f, uint32_t wo) {
     err += harm_fit(f, wo, l, NULL);
   }
   int v = gt_mul(sig, 65536, err, 260904);                  /* SNR > 6 dB */
-  fx_acc lo = 0, hi = 0;
-  for (l = 1; l <= L / 2; l++) lo += A2[l];
-  for (l = L / 2; l <= L; l++) hi += A2[l];
   if (!v && gt_mul(lo, 1, hi, 10)) v = 1;                   /* low/high ratio > 10 dB */
   if (v) {
     if (gt_mul(hi, 1, lo, 10)) v = 0;                       /* < -10 dB */
@@ -1460,7 +1469,12 @@ static void decide(struct sotto_enc *e, int32_t t, int k) {
     if (a[h] < amax - DB(50)) a[h] = amax - DB(50);
   /* np.interp of the harmonic levels at the rate-K frequencies (harmonic h at h f0) */
   for (j = 0; j < K; j++) {
+#ifdef __TMS320C55X__
     fx_uacc u = fx_udiv_shl((fx_uacc)fx_kfreq[j], 38, (fx_uacc)wo * 125, NULL);   /* kfreq 2^41 / (1000 wo): harmonics, Q16 */
+#else   /* kfreq < 2^16, so kfreq 2^38 fits 64 bits: one division, the same quotient (a 32-bit
+           core's 64-bit division is a library call, and fx_udiv_shl makes 10 to 20 of them) */
+    fx_uacc u = ((fx_uacc)fx_kfreq[j] << 38) / ((fx_uacc)wo * 125);
+#endif
     int32_t ui = (int32_t)(u >> 16), fr = (int32_t)(u & 0xFFFF);
     if (ui < 1) rk[j] = a[0];
     else if (ui >= L) rk[j] = a[L - 1];
