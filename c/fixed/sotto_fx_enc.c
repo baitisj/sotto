@@ -104,7 +104,8 @@
 /* -DSOTTO_SQUISH=mask, "sotto squish": cheaper analysis for small cores, which changes the
    bits (default 0, none): 1 the NLP pitch search every other 10 ms block (the other keeps the
    last bin; the filter runs every block); 2 frames t - 1 and t + 1 give the tracker their own
-   estimate only, not twice and half of it */
+   estimate only, not twice and half of it; 4 (with 1) also searches a skipped block whose
+   level jumps by SQUISH_WAKE block-shift steps (an onset; off by default, a small pitch gain) */
 #ifndef SOTTO_SQUISH
 #define SOTTO_SQUISH 0
 #endif
@@ -508,7 +509,11 @@ static int nlp_bin(struct sotto_enc *e) {
   FX_PROF(29, 0);
   int cbin = e->prev_bin;
 #if SOTTO_SQUISH & 1
-  if (e->n_an & 1) {                                        /* squish: the search every other block */
+#ifndef SQUISH_WAKE
+#define SQUISH_WAKE 2                   /* blk[] steps are 3 dB of block peak power */
+#endif
+  /* squish: the search every other block; with 4, also on a block whose level jumps (an onset) */
+  if ((e->n_an & 1) || ((SOTTO_SQUISH & 4) && e->blk[3] >= e->blk[2] + SQUISH_WAKE)) {
 #else
   {
 #endif
