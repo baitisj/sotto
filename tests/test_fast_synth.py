@@ -80,6 +80,7 @@ def built_decoders(tmp_path_factory):
         "s4": _compile_dec(d / "dec_s4", ["-DFX_WAVETABLE"]),
         "s5": _compile_dec(d / "dec_s5", ["-DFX_IFFT_NOISE"]),
         "fast": _compile_dec(d / "dec_fast", ["-DFX_FAST_SYNTH"]),
+        "fast_g": _compile_dec(d / "dec_fast_g", ["-DFX_FAST_SYNTH", "-DFX_GLOTTAL_DISP"]),
         "fast_m0": _compile_dec(d / "dec_fast_m0", ["-DFX_FAST_SYNTH", "-DFX_NARROW_MUL"]),
         "fast_k6": _compile_dec(d / "dec_fast_k6", ["-DFX_FAST_SYNTH", "-DFX_NARROW_MUL", "-DFX_SYNTH_STATE"]),
         "fast_m4": _compile_dec(d / "dec_fast_m4", ["-DFX_FAST_SYNTH", "-DFX_ARM_DSP"]),
@@ -95,7 +96,16 @@ def built_decoders(tmp_path_factory):
 
 def test_all_stages_run_with_fx_check(built_decoders, tmp_path):
     """Every individual stage and full FX_FAST_SYNTH decodes 2400 & 1200 with zero FX_CHECK aborts."""
-    for name in ("base", "s1", "s2", "s3", "s4", "s5", "fast"):
+    for name in (
+        "base",
+        "s1",
+        "s2",
+        "s3",
+        "s4",
+        "s5",
+        "fast",
+        "fast_g",
+    ):
         y24 = _decode(built_decoders[name], GOLDEN_2400, tmp_path / f"{name}_24.raw")
         y12 = _decode(built_decoders[name], GOLDEN_1200, tmp_path / f"{name}_12.raw", flags=("-1200",))
         assert len(y24) >= 40000 and len(y12) >= 40000

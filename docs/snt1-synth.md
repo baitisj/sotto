@@ -7,7 +7,9 @@ harmonic-plus-noise architecture, implemented clean-room under MIT in
 handoff to `sotto_fx_hiss.c`).
 
 Default builds remain bit-for-bit identical to Sotto main; each stage is gated behind its
-own compile-time flag, with `-DFX_FAST_SYNTH` enabling all five together.
+own compile-time flag, with `-DFX_FAST_SYNTH` enabling the four speed stages together (stages 1, 2,
+4 and 5). Glottal dispersion (stage 3) is left out of the bundle since the review below; add
+`-DFX_GLOTTAL_DISP` to try it on top.
 
 ## Compile-Time Flags
 
@@ -18,11 +20,80 @@ own compile-time flag, with `-DFX_FAST_SYNTH` enabling all five together.
 | `-DFX_GLOTTAL_DISP` | Stage 3 | Clean-room MIT 2-stage all-pass glottal phase dispersion (`fx_glottal_ph[65]`, 130 B ROM, `a = 0.72, 0.45`) added to voiced harmonics. |
 | `-DFX_WAVETABLE` | Stage 4 | 256-sample single-period voiced wavetable built with 128-pt complex `fx_fft` (256-pt real IFFT), Q32 phase accumulator with sample-accurate linear `f0` glide, and 10 ms table cross-fade. |
 | `-DFX_IFFT_NOISE` | Stage 5 | 256-point real IFFT broadband noise for unvoiced (`v == 0`, 125–3969 Hz) and `MIXED` (`v == 2`, 1000–3969 Hz) using the same `fx_fft`, Parseval dB power normalization (−0.51 dB Hann vs. `fx_pn` factor), and 160-sample periodic Hann 50% COLA (`fx_hann80[81]`, 162 B ROM). |
-| `-DFX_FAST_SYNTH` | All 5 | Enables all five flags together. Under `--gc-sections`, also drops `fx_oa_block`, `fx_cs512` (−2,048 B BSS RAM on M0), and `fx_pn` (−320 B flash). |
+| `-DFX_FAST_SYNTH` | 1, 2, 4, 5 | Enables the four speed stages together. Under `--gc-sections`, also drops `fx_oa_block`, `fx_cs512` (−2,048 B BSS RAM on M0, or −2,048 B flash with `-DFX_CS512_CONST`), and `fx_pn` (−320 B flash). |
 
 All five stages follow `c/fixed/fx.h` rules: exact-width types, 40-bit C55x accumulator safety
 (`-DFX_CHECK`), zero `__aeabi_lmul` on Cortex-M0 (`-DFX_NARROW_MUL`), Cortex-M4 DSP parity
 (`-DFX_ARM_DSP`), and K6 low-stack arena compatibility (`-DFX_SYNTH_STATE`).
+
+
+## Review (2026-12-24)
+
+An independent check of the branch before it goes to the radios. Everything below was re-measured;
+the sections after this one are the original write-up and keep their numbers.
+
+### What holds
+
+- **Default builds are unchanged.** 208 decodes (2400, 1200, 600 and 400; 8 kHz and the K6 16 kHz
+  hiss build; plain, `FX_NARROW_MUL`, `FX_ARM_DSP`, and the K6 flags `FX_NARROW_MUL FX_SYNTH_STATE
+  FX_MP_ROWGEN FX_CS512_CONST`) give the same bytes as main on every bitstream in
+  `docs/samples/rates/` and `tests/golden/`.
+- **The fast path is bit-exact across targets**: x86, `FX_NARROW_MUL`, the K6 flags, `FX_ARM_DSP`,
+  `FX_WIDE_MUL` (the UV-21's flags), and the real Cortex-M0 ELF (`cm0/run.py --pcm`) give the same
+  bytes. 600 / 400 and the v3.8 hiss build decode every sample with `FX_CHECK` and no overflow.
+- **The speed-up is real**, and larger than claimed in the K6's own build configuration
+  (`tools/cm0_build.sh`, `cm0/run.py --ws 2`, 5 s of ve9qrp):
+
+| Build | sotto 1200 decoder mean / worst (MHz) | decoder state (M0) | stack | flash |
+|---|---:|---:|---:|---:|
+| main, plain flags | 60.65 / 74.23 | 836 B | 2,860 B | 110,441 B |
+| `FX_FAST_SYNTH`, plain flags | 28.19 / 37.52 | 1,392 B | 3,420 B | 101,519 B (−8,922 B) |
+| main, K6 flags | 64.23 / 78.27 | 2,872 B | 1,676 B | 103,749 B |
+| `FX_FAST_SYNTH`, K6 flags | **28.10 / 37.39** | **3,516 B (+644 B)** | 1,372 B | **101,599 B (−2,150 B)** |
+
+  The K6 hiss image (v3.8, 16 kHz, sotto 2400, `FX_HISS_LIGHT FX_HISS_FB`): decoder **70.3 / 102.7 →
+  42.2 / 59.4 MHz**. Main's worst frame does not fit the K6's 96 MHz; the fast path does, with room.
+
+### What doesn't hold
+
+- **Flash.** The −8.7 KB is against builds that link `fx_mp_cos` / `fx_mp_sin`. The K6, the UV-21
+  and the Mini already build with `FX_MP_ROWGEN`, so on those radios the saving is about 2 KB
+  (`fx_cs512`, `fx_oa_block`, `fx_pn`). The UV-380 links the tables, so it does save 8.7 KB there.
+- **RAM grows.** The decoder state grows by 644 B with `FX_SYNTH_STATE` (two 257-sample wavetables, the
+  noise overlap and the 256-point FFT buffers, against the dropped overlap-add buffer) and the stack by
+  560 B without it. On the K6 `SP_DEC_CORE` in blowfang's `c/k6/sotto_pager.c` must grow to match.
+- **Quality.** On 34 voices (set A 16 band-limited clips, set B 18; the full `sotto_enc_fx` encoder,
+  `sim/audio_race.py` NB PESQ) the three-voice gains don't carry over:
+
+| Decoder | sotto 2400 PESQ | Δ | sotto 1200 PESQ | Δ |
+|---|---:|---:|---:|---:|
+| main | 3.081 | | 2.772 | |
+| 1 skip unvoiced min_phase | 3.076 | −0.005 | 2.774 | +0.001 |
+| 2 FFT min_phase | 3.079 | −0.002 | 2.773 | +0.001 |
+| 3 glottal dispersion | 3.072 | −0.009 | 2.759 | −0.014 |
+| 4 wavetable | **3.098** | **+0.017** | **2.796** | **+0.024** |
+| 5 IFFT noise | 3.031 | −0.050 | 2.751 | −0.021 |
+| 1+2+4 | 3.096 | +0.015 | 2.797 | +0.024 |
+| 1+2+4+5 (`FX_FAST_SYNTH` now) | 3.074 | −0.007 | 2.773 | +0.001 |
+| all five (the original bundle) | 3.062 | −0.018 | 2.772 | −0.000 |
+
+  Stages 1 and 2 are free speed. The wavetable is the one quality gain. The IFFT noise costs 0.02-0.05
+  but is what removes the 512-point overlap-add, and with it most of the time. Glottal dispersion lost
+  on both rates, so it left the bundle. Scaling the IFFT noise by −2 dB instead of −0.51 dB moved
+  PESQ by under 0.01: not worth a change without listening.
+
+### Open items
+
+- **Listen first.** PESQ is not the judge of noise texture; clips of main, the fast path and 1+2+4 for
+  the two demo voices are the gate before the radios change.
+- **Wavetable interpolation.** The 256-entry table is read with linear interpolation, so at low pitch
+  the top harmonics have few entries per cycle (3.2 at 50 Hz and 4 kHz) and lose level. A 512-entry
+  table would cost 1 KB more state.
+- **Wavetable glide aliasing.** While f0 rises within a half-frame, the outgoing table (built with the
+  lower f0's harmonic count) can put its top harmonics above 4 kHz. They are fading out, so the effect is
+  small.
+- **RAM.** The 256-point FFT buffers (1,540 B) are only live inside `synth()`; with
+  `FX_SYNTH_STATE` they could share space with other scratch to win back the 644 B.
 
 ---
 

@@ -33,16 +33,15 @@
  *  -DFX_GLOTTAL_DISP  : 2-stage all-pass glottal phase dispersion on voiced harmonics
  *  -DFX_WAVETABLE     : 256-pt voiced wavetable + linear f0 glide via 128-pt complex fx_fft
  *  -DFX_IFFT_NOISE    : 256-pt real IFFT broadband noise + 160-sample Hann 50% COLA
- *  -DFX_FAST_SYNTH    : enables all five together (zero bitstream changes) */
+ *  -DFX_FAST_SYNTH    : the four speed stages together, glottal dispersion left out (zero
+ *                       bitstream changes). It cost PESQ on the 34-voice set (docs/snt1-synth.md,
+ *                       "Review"); add -DFX_GLOTTAL_DISP to try it on top */
 #ifdef FX_FAST_SYNTH
 #ifndef FX_SKIP_UNV_MP
 #define FX_SKIP_UNV_MP
 #endif
 #ifndef FX_FFT_MP
 #define FX_FFT_MP
-#endif
-#ifndef FX_GLOTTAL_DISP
-#define FX_GLOTTAL_DISP
 #endif
 #ifndef FX_WAVETABLE
 #define FX_WAVETABLE
