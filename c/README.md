@@ -54,6 +54,10 @@ tools take `-16` as the float ones do). Their tables are the committed `c/fixed/
 `tools/check_fx.py` compares them with the float port (`--enc` for the encoder, `--v38` for
 the 16 kHz layer), and `tools/fx_profile.sh` counts their inner loops. Results and the C55x
 measurements are in `docs/c-port.md`.
+The fixed-point encoder has build switches for smaller cores, off by default: `SOTTO_SQUISH`
+(a cheaper analysis that changes the bits), `SOTTO_SHAPE_SEARCH=0` (no 2400 shape search, for
+sotto 1200 builds) and `FX_WIDE_MUL` (for cores with a 32 x 32 -> 64 multiply, same bits); see
+`docs/sotto-squish.md`.
 
 ## Input level
 

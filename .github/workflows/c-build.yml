@@ -8,9 +8,11 @@ on:
     # watermark/ (the prototype and its C port) and its page docs/watermark.* use nothing this
     # workflow builds or tests; they have their own light workflow (watermark.yml). The pages'
     # HTML (docs/*.html) isn't built or tested here either; the scripts and .wasm they load are.
+    # Nor is any Markdown (READMEs, docs/*.md, the course, CHANGELOG.md): no build or test reads it.
     # One path per line.
     paths-ignore:
       - 'watermark/**'
+      - '**.md'
       - 'docs/*.html'
       - 'docs/watermark.js'
       - 'docs/watermark.wasm'
