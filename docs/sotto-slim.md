@@ -1,6 +1,8 @@
 # sotto 1200 slim encoder: a transmitter for the UV-K6
 
-*2026-11-19; coder updated 2026-11-28 (joint, peak-weighted A pick). `c/fixed/sotto_fx_slim.c` (API `c/fixed/sotto_slim.h`), bench driver
+*2026-11-19; coder updated 2026-11-28 (joint, peak-weighted A pick); headset pitch check and
+real-input FFT 2026-12-08/09. For the full encoder's analysis with this coder on a bigger core,
+see [sotto-squish.md](sotto-squish.md). `c/fixed/sotto_fx_slim.c` (API `c/fixed/sotto_slim.h`), bench driver
 `c/fixed/slim_enc.c` (`make -C c fixed/sotto_slim_enc`), Cortex-M0 bench
 `tools/cm0_slim_build.sh` and `c/fixed/cm0/run_slim.py`, tests `tests/test_slim.py`.*
 
@@ -163,20 +165,22 @@ The cycle bench: `sh tools/cm0_slim_build.sh -Oz`, then
 `python3 c/fixed/cm0/run_slim.py --profile --bits M0.bit IN.raw`. The M0 build's superframes
 are the PC build's, bit for bit.
 
-## On the K6: what is left
+## Where it runs
 
-- **The radio has no microphone path into the MCU.** The mic goes straight to the FD6818's
-  modulator. The only audio the MCU can read today is received FM, demodulated from the chip's
-  GP0 IF stream. So the first on-radio use is to listen to an FM signal and encode it; a live
-  microphone needs a probe of the chip's transmit-side GP0 codes first.
-- **RAM.** Code and tables (10.7 KB) plus state (3.1 KB) left about 1.6 KB of the 15,408-byte
-  block for the audio front end and the message; the 2026-11-28 coder takes about 0.9 KB of
-  that (700 B of code, 188 B of state) and 160 B more stack, so a module short of room builds
-  with `-DSLIM_JOINT=0`. A real-input FFT (512 B of state), the DCT
-  from a 21-entry cosine table (0.7 KB) and the cell lists read from a library slot (1.3 KB)
-  would give that back.
-- **SPI time** is taken from the pager's measured 34 µs a read; a cell's vectors are scattered
-  through the codebook, so each is its own read.
+- **The K6** (blowfang): the FM receiver module fmsotto (`c/k6/mod/fmsotto.c`, blowfang
+  `docs/k6-fm-sotto.md`) codes received FM, demodulated from the FD6818's GP0 IF stream. It and
+  the parked microphone modules micsotto and micspi build this encoder through
+  blowfang's `c/k6/mod/slim_k6.h`: the first coder (`SLIM_JOINT 0`, since the 2026-11-28 coder
+  cost about 6 % of real time the radio didn't have) with `SLIM_SUBH` and `SLIM_RFFT` (below,
+  on since 2026-12-08), in a module block of 16,688 bytes (API level 16). The cell lists come
+  from a deck in the SPI module library and the DCT from its 21 magnitudes (`SLIM_DCT_MAG`),
+  which keeps both tables out of the module block. The SPI reads are bound by the CPU's byte-at-a-time polling, not the bus
+  clock, so a cell-ordered copy of the vectors would save about 3 % of the CPU.
+- **The UV-5R Mini** (blowfang `radios/uv5rmini/`): the headset module hssotto codes a
+  Bluetooth headset's microphone with this encoder and `SLIM_SUBH`. Since system image 9
+  (2026-12-10) the image also carries [sotto squish](sotto-squish.md), the full encoder's
+  analysis with this encoder's coder, which keeps low voices' pitch through a headset better at
+  75 % of the Mini's real time at 120 MHz; the launcher's SOTTO app (hsduplex) codes with it.
 
 ## Bluetooth headsets: `-DSLIM_SUBH=1`
 
@@ -224,8 +228,9 @@ real time, mean over set A, worst block in brackets):
 | `SLIM_SUBH` + `SLIM_RFFT` | 24.2 (32.6) | 29.1 (32.2) | +820 B |
 
 The first version (a 48 ms window and a 256-point FFT for every half) cost 31.7 and 47.2 MHz. The
-Mini runs the encoder at about a quarter of real time; the K6 has about 1.4 MHz to spare, so both
-flags stay off by default and the K6's bits are unchanged.
+Mini runs the encoder at about a quarter of real time and the K6 has about 1.4 MHz to spare, so
+both flags stay off by default here, and the bits of a default build are unchanged. Blowfang's K6
+and Mini builds turn them on.
 
 **Not fixed.** A narrow first formant right on the second harmonic of a mid voice (220 Hz under a
 450 Hz formant) still doubles: nothing lies between the doubled candidate's harmonics but weak odd

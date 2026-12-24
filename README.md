@@ -47,10 +47,12 @@ the API and the input level the codec expects (speech near −26 dBFS).
   After changing a generator or its `.npz` data, run `make tables` (needs numpy and scipy) and
   commit the result; `make check-tables` (also part of `make check` and CI) fails when they
   disagree. `make PYTHON=.venv/bin/python` picks the Python for these targets.
-- The library speaks one bitstream, v3.6 by default (`sotto_format()` says which). Its
-  encoder is v3.7, which only tracks pitch better, so v3.6 and v3.7 frames are the same
-  format. `make clean all VARIANT=v3.6` builds v3.6's encoder, `VARIANT=v3.5` the older
-  bitstream (its codebook is generated at build time, so it needs Python with numpy).
+- The library speaks one bitstream, v3.8 by default (`sotto_format()` says which): v3.6's
+  8 kHz frames plus the 4-8 kHz hiss band. Its encoder is v3.10, which only picks frames
+  better, so any v3.8 decoder plays them. `make clean all VARIANT=v3.7` builds the 8 kHz
+  codec without the hiss band, `VARIANT=v3.6` v3.6's encoder, `VARIANT=v3.5` the older
+  bitstream (its codebook is generated at build time, so it needs Python with numpy). The
+  versions and what each changed are in [CHANGELOG.md](CHANGELOG.md).
 - `make check` also builds `build/c37` (`make c37`), a `VARIANT=v3.7` copy of `c/`: the plain
   sotto 1200 / 600 / 400 codecs the K6 plays run on the v3.7 core, while `c/` is v3.8.
 - **Golden outputs** (`tools/golden.py`, `tests/golden/`): for two voices, every
@@ -64,7 +66,8 @@ the API and the input level the codec expects (speech near −26 dBFS).
 
 - `modem/`: the **softmodem**. It sends and receives YSF frames carrying sotto voice through a radio's 9600 data port and a sound card, or through an SDR (IQ). `python -m modem tx voice.bit tx.flac`, then `python -m modem rx rx.flac voice.bit`. See `docs/softmodem.md`.
 - `sim/sotto_lr.py`, `c/sotto_lr.c`, `c/fixed/sotto_fx_lr.c`: **sotto 1200**, 48 bits per 40 ms on the v3.7 core, for the K6 pager at FFSK 1800 baud (`sotto_enc -1200`, `sotto_dec -1200`). PESQ 2.58 against Codec 2 1200's 2.16 on 16 held-out voices. See `docs/sotto-1200.md`.
-- `c/fixed/sotto_fx_slim.c`: a **slim sotto 1200 encoder** for the K6's Cortex-M0: the same superframes from 27 MHz and 3 KB of state where the full fixed-point encoder needs 708 MHz and 34 KB, for 0.07 PESQ (2.68 against 2.75 over 35 voices). See `docs/sotto-slim.md`.
+- `c/fixed/sotto_fx_slim.c`: a **slim sotto 1200 encoder** for the K6's Cortex-M0: the same superframes from 30 MHz and 3.3 KB of state where the full fixed-point encoder needs 708 MHz and 34 KB, for 0.06 PESQ (2.71 against 2.78 over 35 voices). Switches for headset input (`SLIM_SUBH`) and a cheaper envelope FFT (`SLIM_RFFT`). See `docs/sotto-slim.md`.
+- **sotto squish**: the full fixed-point encoder's analysis made about a fifth cheaper (`-DSOTTO_SQUISH`), with the slim encoder's coder, for mid-sized cores. It runs on the UV-5R Mini at 75 % of real time at 120 MHz, within 0.04 PESQ of the full encoder, and keeps low voices' pitch through a Bluetooth headset. See `docs/sotto-squish.md`.
 - `sim/sotto_vlr.py`, `c/fixed/sotto_fx_vlr.c`: **sotto 600 and sotto 400**, 48 bits per 80 or 120 ms on the same v3.7 core (Python reference and fixed-point decoder, 56 MHz on the K6's Cortex-M0; tables trained by `tools/train_vlr.py`). sotto 600 scores PESQ 2.09 / ESTOI 0.69 against Codec 2 700C's 1.91 / 0.61; sotto 400 is level with 700C. See `docs/sotto-vlr.md`.
 - `sim/sotto_prog.py`, `tools/prog_race.py`: **streamed and progressive delivery** of the same frames. A stored clip can go out in scans (pitch, energy and the first shape stage of every other frame first), so a receiver has an intelligible rough copy of the whole clip after 24% of a sotto 2400 clip's air time and the exact streamed clip at the end; under packet loss it degrades more gently than the streamed order. Design and K6 packet signalling: `docs/sotto-progressive.md`.
 - **The Baofeng UV-K6 firmware** (the K6 voice pager, its C library and modules, the Aura patch, the K6 softmodem `modem.k6` and the bench tools) moved to [baitisj/blowfang](https://github.com/baitisj/blowfang) on 2026-11-09, with its history. Paths such as `c/k6/`, `firmware/k6-aura/`, `tools/k6_*` and `docs/k6-*.md` that comments and docs here still mention are in blowfang. Blowfang uses this repository as a git submodule for the codec.
