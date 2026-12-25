@@ -917,6 +917,20 @@ static void synth_pair(struct sotto_dec *d, const dframe_t *p, const dframe_t *n
   synth(d, wo, vi, rk, (p->en + q->en) >> 1, p->g[1], out + NSAMP, 1);
 }
 
+void sotto_dec_synth_raw(struct sotto_dec *d, const fx_rawframe_t *p, const fx_rawframe_t *next, short out[160]) {
+  int k;
+  const fx_rawframe_t *q = next ? next : p;
+  int32_t rk[K];
+  uint32_t wo;
+  int va = p->v[0], vi = p->v[1], vb = next ? next->v[0] : p->v[1];
+  synth(d, va ? p->wo : WO_MIN, va, p->rk, p->en, 0, out, 0);
+  for (k = 0; k < K; k++) rk[k] = (p->rk[k] + q->rk[k]) >> 1;
+  if (vi && va && vb) wo = (p->wo >> 1) + (q->wo >> 1) + (p->wo & q->wo & 1);
+  else if (vi) wo = va ? p->wo : q->wo;
+  else wo = WO_MIN;
+  synth(d, wo, vi, rk, (p->en + q->en) >> 1, 0, out + NSAMP, 1);
+}
+
 /* concealment gain, dB Q8: hold 2 frames, then 6 dB per frame, silent after 4 */
 static int32_t conceal_gain(int run, int half) {
   if (run == 0) return 0;
