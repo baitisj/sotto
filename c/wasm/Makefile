@@ -79,7 +79,8 @@ objvlr:
 TTS_SRCS = sotto_tts_wasm.c \
            ../tts/sotto_tts.c \
            ../tts/sotto_tts_data.c \
-               ../fixed/fx_math.c \
+           ../tts/stts_net.c \
+           ../fixed/fx_math.c \
            ../fixed/fx_tables.c \
            ../fixed/sotto_fx_enc.c \
            ../fixed/sotto_fx_lr_enc.c \
@@ -98,7 +99,7 @@ sotto_tts.wasm: $(TTS_OBJS)
 
 objtts/%.o: %.c | objtts
 	$(CC_WASM) $(TTS_CFLAGS) -c -o $@ $<
-objtts/%.o: ../tts/%.c ../tts/sotto_tts.h | objtts
+objtts/%.o: ../tts/%.c ../tts/sotto_tts.h ../tts/stts_net.h | objtts
 	$(CC_WASM) $(TTS_CFLAGS) -c -o $@ $<
 objtts/%.o: ../fixed/%.c | objtts
 	$(CC_WASM) $(TTS_CFLAGS) -c -o $@ $<
@@ -124,10 +125,11 @@ $(C37)/fixed/sotto_vlr_dec_fx:
 check: sotto.wasm sotto_vlr.wasm $(C37)/fixed/sotto_vlr_dec_fx
 	cd ../.. && node c/wasm/check_wasm.mjs c/wasm/sotto.wasm c/wasm/sotto_vlr.wasm
 
-# sotto_tts.wasm against the native c/tts/sotto_tts (same superframes and samples)
+# sotto_tts.wasm against the native c/tts/sotto_tts (same superframes and samples) and its
+# neural voices against c/tts/stts_cli
 check-tts: sotto_tts.wasm
 	$(MAKE) -C ../tts
-	node check_tts.mjs sotto_tts.wasm ../tts/sotto_tts
+	node check_tts.mjs sotto_tts.wasm ../tts/sotto_tts ../tts/stts_cli
 
 clean:
 	rm -rf obj objfx objvlr objtts sotto.wasm sotto_fx.wasm sotto_vlr.wasm sotto_tts.wasm
