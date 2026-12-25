@@ -83,6 +83,15 @@ typedef struct stts {
   int sink;                           /* 0: token stack into tokx, 1: frame stack into q */
 } stts_t;
 
+/* The same from a voice in two pieces (a radio keeps the token side, part A, elsewhere and copies it
+   into RAM only for stts_start; the frames need only part B): hdr is the blob's 32-byte header,
+   part A the payload's first stts_part_a_bytes(hdr) bytes (embedding, projection, token blocks),
+   part B the rest of the payload (frame blocks, duration, position, head). No CRC check here.
+   Part A must stay in place until stts_start has returned, part B as long as frames are read. */
+int stts_init_parts(stts_t *s, const uint8_t *hdr, const uint8_t *a, uint32_t a_len, const uint8_t *b,
+                    uint32_t b_len);
+uint32_t stts_part_a_bytes(const uint8_t *hdr);
+
 /* the sotto decoder's frame, as c/fixed/sotto_fx_dec.c's dframe_t holds it */
 typedef struct {
   uint32_t wo;        /* pitch, Q32 turns per sample (f0 / 8000 * 2^32) */

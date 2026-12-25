@@ -124,50 +124,79 @@ static const int16_t *get_bq(rdr_t *r, uint32_t n) {
   return b;
 }
 
-int stts_init(stts_t *s, const uint8_t *blob, uint32_t len) {
+/* the header's shape, checked against the limits; 0 or -1 (bad), -3 (too big) */
+static int read_header(stts_t *s, const uint8_t *h) {
   memset(s, 0, sizeof *s);
-  if (len < 40 || memcmp(blob, "STTS", 4) || rdu16(blob + 4) != 1 || rdu16(blob + 6) != 32) return -1;
-  uint32_t pay = rd32(blob + 28);
-  if (len != 32 + pay + 8) return -1;
-  if (crc32_le(blob + 32, pay) != rd32(blob + 32 + pay) || crc32_le(blob, 32 + pay) != rd32(blob + 36 + pay))
-    return -2;
-  s->vocab = rdu16(blob + 8), s->e = rdu16(blob + 10), s->d = rdu16(blob + 12);
-  s->n_tok = rdu16(blob + 14), s->n_frm = rdu16(blob + 16), s->kern = rdu16(blob + 18);
-  int mult = rdu16(blob + 20), nout = rdu16(blob + 22);
+  if (memcmp(h, "STTS", 4) || rdu16(h + 4) != 1 || rdu16(h + 6) != 32) return -1;
+  s->vocab = rdu16(h + 8), s->e = rdu16(h + 10), s->d = rdu16(h + 12);
+  s->n_tok = rdu16(h + 14), s->n_frm = rdu16(h + 16), s->kern = rdu16(h + 18);
+  int mult = rdu16(h + 20), nout = rdu16(h + 22);
   s->dm = s->d * mult;
   if (s->d > STTS_DMAX || s->dm > STTS_DMAX || s->e > STTS_EMAX || s->kern > STTS_KMAX || !(s->kern & 1) ||
       s->n_tok > STTS_BMAX || s->n_frm > STTS_BMAX || nout != STTS_NOUT ||
       s->n_frm * (s->kern / 2) >= STTS_QLEN)   /* (the frames a flush releases at once) */
     return -3;
-  rdr_t r = {blob + 32, blob + 32 + pay, 0};
+  return 0;
+}
+
+uint32_t stts_part_a_bytes(const uint8_t *h) {
+  uint32_t vocab = rdu16(h + 8), e = rdu16(h + 10), d = rdu16(h + 12), n_tok = rdu16(h + 14);
+  uint32_t kern = rdu16(h + 18), dm = d * rdu16(h + 20);
+  uint32_t blk = (4 + d * kern) + 2 * d + (4 + d) + (4 + dm * d) + 2 * dm + (4 + d * dm) + 2 * d + (4 + d);
+  return (4 + vocab * e) + (4 + d * e) + 2 * d + n_tok * blk;
+}
+
+static void read_blocks(rdr_t *r, stts_t *s, stts_blk_t *B, int nb) {
   int d = s->d, dm = s->dm;
+  fpv_t sc;
+  for (int i = 0; i < nb; i++) {
+    B[i].dw = get_i8(r, (uint32_t)(d * s->kern), &sc), B[i].mdw = mkmul(sc, 0);
+    B[i].dwb = get_bq(r, (uint32_t)d);
+    B[i].nw = get_i8(r, (uint32_t)d, &sc), B[i].mn = mkmul(sc, 8 + 12);   /* 256 sn 4096 */
+    B[i].p1 = get_i8(r, (uint32_t)(dm * d), &sc), B[i].mp1 = mkmul(sc, QI - 8);  /* QI out */
+    B[i].p1b = get_bq(r, (uint32_t)dm);
+    B[i].p2 = get_i8(r, (uint32_t)(d * dm), &sc), B[i].mp2 = mkmul(sc, QI - 8);  /* QI out */
+    B[i].p2b = get_bq(r, (uint32_t)d);
+    B[i].g = get_i8(r, (uint32_t)d, &sc), B[i].mg = mkmul(sc, 8 - QI);
+  }
+}
+
+int stts_init_parts(stts_t *s, const uint8_t *hdr, const uint8_t *a, uint32_t a_len, const uint8_t *b,
+                    uint32_t b_len) {
+  int e = read_header(s, hdr);
+  if (e) return e;
+  if (a_len != stts_part_a_bytes(hdr) || 32 + a_len + b_len != 32 + rd32(hdr + 28)) return -1;
+  int d = s->d;
   fpv_t se, sp, sc;
+  rdr_t r = {a, a + a_len, 0};                        /* part A: the token side */
   s->emb = get_i8(&r, (uint32_t)(s->vocab * s->e), &se);
   s->proj = get_i8(&r, (uint32_t)(d * s->e), &sp);
   s->projb = get_bq(&r, (uint32_t)d);
   s->memb = mkmul(fmul(se, sp), 8);                   /* x_q = 256 se sp acc + b */
-  for (int g = 0; g < 2; g++) {
-    stts_blk_t *B = g ? s->frm : s->tok;
-    for (int i = 0; i < (g ? s->n_frm : s->n_tok); i++) {
-      B[i].dw = get_i8(&r, (uint32_t)(d * s->kern), &sc), B[i].mdw = mkmul(sc, 0);
-      B[i].dwb = get_bq(&r, (uint32_t)d);
-      B[i].nw = get_i8(&r, (uint32_t)d, &sc), B[i].mn = mkmul(sc, 8 + 12);   /* 256 sn 4096 */
-      B[i].p1 = get_i8(&r, (uint32_t)(dm * d), &sc), B[i].mp1 = mkmul(sc, QI - 8);  /* QI out */
-      B[i].p1b = get_bq(&r, (uint32_t)dm);
-      B[i].p2 = get_i8(&r, (uint32_t)(d * dm), &sc), B[i].mp2 = mkmul(sc, QI - 8);  /* QI out */
-      B[i].p2b = get_bq(&r, (uint32_t)d);
-      B[i].g = get_i8(&r, (uint32_t)d, &sc), B[i].mg = mkmul(sc, 8 - QI);
-    }
-  }
-  s->dur = get_i8(&r, (uint32_t)d, &sc), s->mdur = mkmul(sc, QI - 8);
-  s->durb = get_bq(&r, 1);
-  s->pos = get_i8(&r, (uint32_t)(d * 3), &sc), s->mpos = mkmul(sc, 0);
-  s->posb = get_bq(&r, (uint32_t)d);
-  s->head = get_i8(&r, (uint32_t)(STTS_NOUT * d), &sc), s->mhead = mkmul(sc, 0);
-  s->headb = get_bq(&r, STTS_NOUT);
+  read_blocks(&r, s, s->tok, s->n_tok);
   if (r.bad || r.p != r.end) return -1;
+  rdr_t q = {b, b + b_len, 0};                        /* part B: the frame side */
+  read_blocks(&q, s, s->frm, s->n_frm);
+  s->dur = get_i8(&q, (uint32_t)d, &sc), s->mdur = mkmul(sc, QI - 8);
+  s->durb = get_bq(&q, 1);
+  s->pos = get_i8(&q, (uint32_t)(d * 3), &sc), s->mpos = mkmul(sc, 0);
+  s->posb = get_bq(&q, (uint32_t)d);
+  s->head = get_i8(&q, (uint32_t)(STTS_NOUT * d), &sc), s->mhead = mkmul(sc, 0);
+  s->headb = get_bq(&q, STTS_NOUT);
+  if (q.bad || q.p != q.end) return -1;
   stts_set_rate(s, 256);
   return 0;
+}
+
+int stts_init(stts_t *s, const uint8_t *blob, uint32_t len) {
+  if (len < 40) return -1;
+  int e = read_header(s, blob);
+  if (e) return e;
+  uint32_t pay = rd32(blob + 28), a = stts_part_a_bytes(blob);
+  if (len != 32 + pay + 8 || a > pay) return -1;
+  if (crc32_le(blob + 32, pay) != rd32(blob + 32 + pay) || crc32_le(blob, 32 + pay) != rd32(blob + 36 + pay))
+    return -2;
+  return stts_init_parts(s, blob, blob + 32, a, blob + 32 + a, pay - a);
 }
 
 /* dur = max(1, round(expm1(logd) * scale)): the m-th threshold is ln(1 + (m - 0.5) / scale) */
