@@ -286,34 +286,48 @@ static void sink_row(stts_t *s, const int16_t *x) {
   s->qn++;
 }
 
-static void stage_emit(stts_t *s, int i, const int16_t *row);
-
-static void stage_run(stts_t *s, int i, int flushing) {
-  const stts_blk_t *B = (s->sink ? s->frm : s->tok) + i;
-  stts_stage_t *st = &s->st[i];
-  int half = s->kern / 2;
-  int16_t out[STTS_DMAX];
-  while (st->out < st->in && (flushing || st->out <= st->in - 1 - half)) {
-    block_row(s, B, st, st->out, out);
-    st->out++;
-    stage_emit(s, i + 1, out);
-  }
-}
-
-static void stage_emit(stts_t *s, int i, const int16_t *row) {
+/* A row into stage i (or the sink past the last stage). The stages then run as a depth-first
+   recursion would (each row a stage makes goes all the way down before the stage makes the next,
+   so no ring holds more than kern rows) but in a loop: the deepest stage with a row ready goes
+   first. No recursion, so a firmware's static stack check can bound it. */
+static void push(stts_t *s, int i, const int16_t *row) {
   int nb = s->sink ? s->n_frm : s->n_tok;
   if (i >= nb) { sink_row(s, row); return; }
   stts_stage_t *st = &s->st[i];
   memcpy(st->row[st->in % s->kern], row, (size_t)s->d * sizeof *row);
   st->in++;
-  stage_run(s, i, 0);
+}
+
+/* stage i can make a row: its centre's right half is in, or it is done (flushing: zeros past the end) */
+static int ready(const stts_t *s, int i) {
+  const stts_stage_t *st = &s->st[i];
+  return st->out < st->in && (st->done || st->out <= st->in - 1 - s->kern / 2);
+}
+
+static void pump(stts_t *s) {
+  int nb = s->sink ? s->n_frm : s->n_tok;
+  int16_t out[STTS_DMAX];
+  for (;;) {
+    int i = nb - 1;
+    while (i >= 0 && !ready(s, i)) i--;
+    if (i < 0) return;
+    stts_stage_t *st = &s->st[i];
+    block_row(s, (s->sink ? s->frm : s->tok) + i, st, st->out, out);
+    st->out++;
+    push(s, i + 1, out);
+  }
+}
+
+static void stage_emit(stts_t *s, const int16_t *row) {
+  push(s, 0, row);
+  pump(s);
 }
 
 static void stages_flush(stts_t *s) {
   int nb = s->sink ? s->n_frm : s->n_tok;
   for (int i = 0; i < nb; i++) {
     s->st[i].done = 1;
-    stage_run(s, i, 1);
+    pump(s);
   }
 }
 
@@ -330,7 +344,7 @@ int stts_start(stts_t *s, const uint8_t *ids, int n, int16_t *tokx, uint8_t *dur
       for (int j = 0; j < e; j++) acc += em[j] * s->proj[c * e + j];
       x[c] = clamp16(mulr(acc, s->memb) + rd16(s->projb, c));
     }
-    stage_emit(s, 0, x);
+    stage_emit(s, x);
   }
   stages_flush(s);
   for (int t = 0; t < n; t++) {
@@ -370,7 +384,7 @@ int stts_frame(stts_t *s, int16_t out[STTS_NOUT]) {
       h[c] = clamp16(x[c] + rsh(vq, QI - 8));
     }
     if (++s->tp >= D) s->ti++, s->tp = 0;
-    if (s->n_frm) stage_emit(s, 0, h);
+    if (s->n_frm) stage_emit(s, h);
     else sink_row(s, h);
   }
   memcpy(out, s->q[s->qh], sizeof s->q[0]);
