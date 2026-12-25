@@ -4,7 +4,8 @@
     python tools/tts_cdata.py [--out c/tts/sotto_tts_data.c] [--check]
 
 From tts/: the letter-to-sound rules (tts/lts.py RULES_TEXT), the lexicon
-(tts/data/lexicon.txt, CMUdict notice kept), the neural voices' lexicon (tts/data/stts_lexicon.txt), the robot and diphone tables, the prosody trees, the whole-word callsign units,
+(tts/data/lexicon.txt, CMUdict notice kept), the neural voices' lexicon (tts/data/stts_lexicon.txt), the robot and diphone tables, the prosody trees, the whole-word callsign units, the neural
+voices (c/tts/voices/micro.stts, sweet.stts),
 as C arrays.
 SPDX-License-Identifier: MIT
 """
@@ -49,6 +50,9 @@ def main():
     for name, f in (("sotto_tts_robot", "robot.stt"), ("sotto_tts_diphone", "diphone.stt"),
                     ("sotto_tts_prosody", "prosody.bin"), ("sotto_tts_wordunits", "words.stw")):
         src.append(c_bytes(name, open(os.path.join(D, f), "rb").read()))
+    V = os.path.join(ROOT, "c", "tts", "voices")       # the neural voices (c/tts/stts_net.c)
+    for name, f in (("sotto_tts_micro", "micro.stts"), ("sotto_tts_sweet", "sweet.stts")):
+        src.append(c_bytes(name, open(os.path.join(V, f), "rb").read()))
     text = "\n".join(src)
     if a.check:
         ok = os.path.exists(a.out) and open(a.out).read() == text

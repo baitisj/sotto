@@ -25,6 +25,9 @@ struct sotto_tts;
 
 extern const unsigned char sotto_tts_robot[], sotto_tts_diphone[], sotto_tts_prosody[], sotto_tts_wordunits[];
 extern const unsigned sotto_tts_robot_len, sotto_tts_diphone_len, sotto_tts_prosody_len, sotto_tts_wordunits_len;
+/* the neural voices for c/tts/stts_net.c (stts_init): Sotto-Micro (8 KB) and Sotto-Sweet (17 KB) */
+extern const unsigned char sotto_tts_micro[], sotto_tts_sweet[];
+extern const unsigned sotto_tts_micro_len, sotto_tts_sweet_len;
 
 /* table: a robot.stt or diphone.stt image, or NULL for the front end alone (sotto_tts_ids);
    prosody: prosody.bin, or NULL for the rules only.
