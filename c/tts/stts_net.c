@@ -36,7 +36,11 @@ static int64_t rsh(int64_t v, int sh) {
 }
 static int64_t mulr(int64_t v, stts_mul_t m) { return rsh(v * m.m, m.sh); }
 /* a / b, b > 0, rounded half away from zero */
-static int64_t rdiv(int64_t a, int64_t b) { return a >= 0 ? (a + b / 2) / b : -((-a + b / 2) / b); }
+/* (divisions of magnitudes only: a Cortex-M links __aeabi_uldivmod, not always the signed one) */
+static int64_t rdiv(int64_t a, int64_t b) {
+  uint64_t q = ((a >= 0 ? (uint64_t)a : (uint64_t)-a) + (uint64_t)b / 2) / (uint64_t)b;
+  return a >= 0 ? (int64_t)q : -(int64_t)q;
+}
 
 /* ---- fixed-point multipliers from float32 bits: value = m * 2^e ---- */
 typedef struct { uint64_t m; int e; } fpv_t;
@@ -214,7 +218,7 @@ static void block_row(const stts_t *s, const stts_blk_t *B, const stts_stage_t *
   uint64_t z = ((uint64_t)S << (2 * k2)) / (uint64_t)d + (uint64_t)rsh(720575940379ll, 40 - 2 * k2);
   int64_t sq = (int64_t)isqrt64(z);
   if (sq < 1) sq = 1;
-  int64_t G = ((int64_t)B->mn.m << (RMS_K + k2 - 12)) / sq;
+  int64_t G = (int64_t)(((uint64_t)(uint32_t)B->mn.m << (RMS_K + k2 - 12)) / (uint64_t)sq);
   for (c = 0; c < d; c++) y[c] = clamp16(rsh((int64_t)y[c] * B->nw[c] * G, B->mn.sh + RMS_K));
   /* HardSwish(p1 y + b), p1's output kept in QI */
   for (j = 0; j < dm; j++) {
@@ -325,7 +329,7 @@ int stts_frame(stts_t *s, int16_t out[STTS_NOUT]) {
     }
     /* the frame's input: its token's state plus the position layer, Q8 */
     int D = s->durs[s->ti], p = s->tp, d = s->d;
-    int32_t aq = (int32_t)((((int64_t)(2 * p + 1) << QI) + D) / (2 * D));
+    int32_t aq = (int32_t)((((uint64_t)(2 * p + 1) << QI) + (uint64_t)D) / (uint64_t)(2 * D));
     int32_t bq = (1 << QI) - aq;
     int32_t lq = (int32_t)rdiv(iln_qi((uint32_t)D), 3);
     const int16_t *x = s->tokx + s->ti * d;
