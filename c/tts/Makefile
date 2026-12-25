@@ -25,8 +25,9 @@ data:
 	cd ../.. && python3 tools/tts_cdata.py
 
 # the SottoTTS neural voices (stts_net.c) on their own: phoneme ids in, head frames or 8 kHz out
-stts_cli: stts_cli.c stts_net.c stts_net.h ../fixed/sotto_fx_dec.c
-	$(CC) $(CFLAGS) -Wextra $(DEFS) -I.. -I../fixed -o $@ stts_cli.c stts_net.c ../fixed/fx_math.c ../fixed/fx_tables.c ../fixed/sotto_fx_dec.c -lm
+# (with sotto-tts's front end for -text)
+stts_cli: stts_cli.c stts_net.c stts_net.h $(SRCS) sotto_tts.h
+	$(CC) $(CFLAGS) $(DEFS) -I.. -I../fixed -o $@ stts_cli.c stts_net.c $(SRCS) -lm
 
 clean:
 	rm -f sotto_tts stts_cli

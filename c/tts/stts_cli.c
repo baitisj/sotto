@@ -1,6 +1,8 @@
 /* stts_cli: run a SottoTTS neural voice (c/tts/stts_net.c) on phoneme ids.
  *   stts_cli [-rate R] [-head OUT.txt] [-pcm OUT.raw] VOICE.stts ID ID ...
- * IDs are the 64-symbol set (blowfang tools/sotto_tts/phonemes.py), BOS 0 first and EOS 1 last.
+ *   stts_cli [-rate R] [-head OUT.txt] [-pcm OUT.raw] -text "TEXT" VOICE.stts
+ * IDs are the 64-symbol set (tts/stts_ref.py SYMBOLS), BOS 0 first and EOS 1 last; -text makes
+ * them with sotto-tts's front end (sotto_tts_ids, tts/stts_frontend.py) and prints them.
  * -head writes each token's frame count on the first line, then one line of the 28 Q8 head
  * outputs per 20 ms frame (tools/stts_check.py compares them with the float reference);
  * -pcm synthesises them with the fixed-point sotto decoder (8 kHz 16-bit mono).
@@ -10,6 +12,7 @@
 #include <string.h>
 #include "stts_net.h"
 #include "../fixed/fx.h"
+#include "sotto_tts.h"
 
 struct sotto_dec *sotto_dec_create(void);
 void sotto_dec_destroy(struct sotto_dec *d);
@@ -22,14 +25,16 @@ static void raw_frame(const stts_params_t *p, fx_rawframe_t *r) {
 int main(int argc, char **argv) {
   int i = 1;
   double rate = 1;
-  const char *head = NULL, *pcm = NULL;
+  const char *head = NULL, *pcm = NULL, *text = NULL;
   for (; i < argc && argv[i][0] == '-'; i++) {
     if (!strcmp(argv[i], "-rate") && i + 1 < argc) rate = atof(argv[++i]);
     else if (!strcmp(argv[i], "-head") && i + 1 < argc) head = argv[++i];
     else if (!strcmp(argv[i], "-pcm") && i + 1 < argc) pcm = argv[++i];
+    else if (!strcmp(argv[i], "-text") && i + 1 < argc) text = argv[++i];
     else break;
   }
-  if (argc - i < 2) return fprintf(stderr, "usage: stts_cli [-rate R] [-head OUT.txt] [-pcm OUT.raw] VOICE.stts ID ...\n"), 2;
+  if (argc - i < (text ? 1 : 2))
+    return fprintf(stderr, "usage: stts_cli [-rate R] [-head OUT.txt] [-pcm OUT.raw] {VOICE.stts ID ... | -text TEXT VOICE.stts}\n"), 2;
   FILE *f = fopen(argv[i], "rb");
   if (!f) return perror(argv[i]), 1;
   static unsigned char blob[65536];
@@ -40,10 +45,18 @@ int main(int argc, char **argv) {
   if (r) return fprintf(stderr, "stts_cli: bad voice (%d)\n", r), 1;
   if (rate != 1) stts_set_rate(&s, (int32_t)(rate * 256 + 0.5));
   int n = argc - i - 1;
-  unsigned char *ids = malloc((size_t)n);
+  unsigned char *ids = malloc(text ? 4096 : (size_t)n);
+  if (text) {
+    struct sotto_tts *t = sotto_tts_create(NULL, 0, NULL, 0);
+    n = t ? sotto_tts_ids(t, text, ids, 4096) : -1;
+    if (n < 0) return fprintf(stderr, "stts_cli: front end failed\n"), 1;
+    printf("%s\n", sotto_tts_ipa(t));
+    for (int k = 0; k < n; k++) printf("%d%c", ids[k], k + 1 < n ? ' ' : '\n');
+    sotto_tts_destroy(t);
+  }
   int16_t *tokx = malloc((size_t)n * s.d * sizeof *tokx);
   unsigned char *dur = malloc((size_t)n);
-  for (int k = 0; k < n; k++) ids[k] = (unsigned char)atoi(argv[i + 1 + k]);
+  for (int k = 0; !text && k < n; k++) ids[k] = (unsigned char)atoi(argv[i + 1 + k]);
   int nf = stts_start(&s, ids, n, tokx, dur);
   FILE *fh = head ? fopen(head, "w") : NULL;
   FILE *fp = pcm ? fopen(pcm, "wb") : NULL;
