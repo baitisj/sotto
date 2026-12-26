@@ -133,8 +133,7 @@ static int read_header(stts_t *s, const uint8_t *h) {
   int mult = rdu16(h + 20), nout = rdu16(h + 22);
   s->dm = s->d * mult;
   if (s->d > STTS_DMAX || s->dm > STTS_DMAX || s->e > STTS_EMAX || s->kern > STTS_KMAX || !(s->kern & 1) ||
-      s->n_tok > STTS_BMAX || s->n_frm > STTS_BMAX || nout != STTS_NOUT ||
-      s->n_frm * (s->kern / 2) >= STTS_QLEN)   /* (the frames a flush releases at once) */
+      s->n_tok > STTS_BMAX || s->n_frm > STTS_BMAX || nout != STTS_NOUT)
     return -3;
   return 0;
 }
@@ -165,7 +164,8 @@ int stts_init_parts(stts_t *s, const uint8_t *hdr, const uint8_t *a, uint32_t a_
                     uint32_t b_len) {
   int e = read_header(s, hdr);
   if (e) return e;
-  if (a_len != stts_part_a_bytes(hdr) || 32 + a_len + b_len != 32 + rd32(hdr + 28)) return -1;
+  uint32_t pay = rd32(hdr + 28);                      /* (no sum that could wrap) */
+  if (a_len != stts_part_a_bytes(hdr) || a_len > pay || b_len != pay - a_len) return -1;
   int d = s->d;
   fpv_t se, sp, sc;
   rdr_t r = {a, a + a_len, 0};                        /* part A: the token side */
@@ -269,6 +269,9 @@ static void block_row(const stts_t *s, const stts_blk_t *B, const stts_stage_t *
   }
 }
 
+/* the position input (2p + 1) / 2D in 32 bits, QI (stts_frame) */
+typedef char stts_durmax_fits[STTS_DURMAX <= 2000 ? 1 : -1];
+
 /* ---- the streaming stacks ---- */
 static void sink_row(stts_t *s, const int16_t *x) {
   if (s->sink == 0) {
@@ -304,10 +307,14 @@ static int ready(const stts_t *s, int i) {
   return st->out < st->in && (st->done || st->out <= st->in - 1 - s->kern / 2);
 }
 
+/* The frame stack stops at its first finished frame (stts_frame reads it, and the next call
+   carries on where this stopped), so no call does more than one frame's work, the end of an
+   utterance too, and one queued frame is enough. The token stack runs until nothing is ready. */
 static void pump(stts_t *s) {
   int nb = s->sink ? s->n_frm : s->n_tok;
   int16_t out[STTS_DMAX];
   for (;;) {
+    if (s->sink && s->qn) return;
     int i = nb - 1;
     while (i >= 0 && !ready(s, i)) i--;
     if (i < 0) return;
@@ -363,18 +370,23 @@ int stts_start(stts_t *s, const uint8_t *ids, int n, int16_t *tokx, uint8_t *dur
 }
 
 int stts_frame(stts_t *s, int16_t out[STTS_NOUT]) {
-  while (!s->qn) {
-    if (s->ti >= s->n) {
-      if (s->n_frm && s->st[0].done) return 0;
-      if (!s->n_frm) return 0;
-      stages_flush(s);
+  for (;;) {
+    if (s->n_frm) pump(s);                /* what the last call left ready */
+    if (s->qn) break;
+    if (s->ti >= s->n) {                  /* the end: the stages finish one by one, as rows allow */
+      int i = 0;
+      while (i < s->n_frm && s->st[i].done) i++;
+      if (i >= s->n_frm) return 0;
+      s->st[i].done = 1;                  /* the stage before it (if any) is done and empty */
       continue;
     }
     /* the frame's input: its token's state plus the position layer, Q8 */
     int D = s->durs[s->ti], p = s->tp, d = s->d;
-    int32_t aq = (int32_t)((((uint64_t)(2 * p + 1) << QI) + (uint64_t)D) / (uint64_t)(2 * D));
+    if (p == 0) s->lq = (int32_t)rdiv(iln_qi((uint32_t)D), 3);   /* once a token */
+    /* (2p + 1) / 2D, QI: p < D <= STTS_DURMAX, so 32 bits hold it */
+    int32_t aq = (int32_t)((((uint32_t)(2 * p + 1) << QI) + (uint32_t)D) / (uint32_t)(2 * D));
     int32_t bq = (1 << QI) - aq;
-    int32_t lq = (int32_t)rdiv(iln_qi((uint32_t)D), 3);
+    int32_t lq = s->lq;
     const int16_t *x = s->tokx + s->ti * d;
     int16_t h[STTS_DMAX];
     for (int c = 0; c < d; c++) {
@@ -384,7 +396,7 @@ int stts_frame(stts_t *s, int16_t out[STTS_NOUT]) {
       h[c] = clamp16(x[c] + rsh(vq, QI - 8));
     }
     if (++s->tp >= D) s->ti++, s->tp = 0;
-    if (s->n_frm) stage_emit(s, h);
+    if (s->n_frm) push(s, 0, h);
     else sink_row(s, h);
   }
   memcpy(out, s->q[s->qh], sizeof s->q[0]);
