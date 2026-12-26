@@ -12,7 +12,7 @@
  * Q8 step: the same rounding points, with fixed-point multipliers in place of float products.
  *
  *   stts_t s;      // 5.7 KB at the limits below; 2.4 KB with -DSTTS_DMAX=32 -DSTTS_KMAX=5
- *                  // -DSTTS_BMAX=2 -DSTTS_QLEN=8 (enough for Micro)
+ *                  // -DSTTS_BMAX=2 (enough for Micro)
  *   if (stts_init(&s, blob, blob_len)) fail;
  *   int nf = stts_start(&s, ids, n, tokbuf, dur); // tokbuf: n * d int16, dur: n bytes
  *   int16_t o[STTS_NOUT];
@@ -47,7 +47,7 @@ extern "C" {
 #define STTS_DURMAX 96        /* longest token, frames (1.92 s); longer ones are clamped */
 #endif
 #ifndef STTS_QLEN
-#define STTS_QLEN 16          /* finished frames waiting to be read */
+#define STTS_QLEN 1           /* finished frames waiting to be read (one is enough) */
 #endif
 
 typedef struct { int32_t m; int8_t sh; } stts_mul_t;   /* x * m / 2^sh */
@@ -77,6 +77,7 @@ typedef struct stts {
   int16_t *tokx;                      /* n x d token states */
   uint8_t *durs;
   int n, ti, tp;                      /* tokens, the token and frame within it being fed */
+  int32_t lq;                         /* ln(D) / 3 of the token being fed, QI */
   stts_stage_t st[STTS_BMAX + 1];
   int16_t q[STTS_QLEN][STTS_NOUT];
   int qh, qn;
