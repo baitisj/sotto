@@ -230,6 +230,20 @@ Rather than relying solely on a static frequency cutoff (`600 Hz`), a lightweigh
 - **Masked unvoiced & post-masking transport:** Harvest unvoiced fricatives (`/s,ʃ,f/`) and the 50–100 ms temporal post-masking shadow after loud vowels by injecting a noise-shaped spread-spectrum (DSSS) carrier strictly below the instantaneous masking threshold $M(f, t)$.
 - **Blind-receiver invariant:** Keep the `(slot, harmonic)` bit indexing completely deterministic and use the psychoacoustic model only to modulate continuous embedding strength ($\alpha_k \in [0, 1]$ / DSSS gain $\le M(f, t)$), so a 0 dB noisy receiver never loses framing sync and soft LLRs weight each symbol automatically.
 
+**Prototype results (`c3_wm_tx/race/psycho.py`, 8-clip 300–2700 Hz SSB harness, perfect pitch/timing, +6 dB/oct DX pre-emphasis):**
+
+| Scheme | Clean PESQ drop | STOI drop | NMR (dB) | 0 dB | 3 dB | 6 dB | Listening |
+|---|---|---|---|---|---|---|---|
+| `dqpsk_split` (baseline, 600–2700 Hz) | 0.36 | 0.002 | -15.3 | 35 bit/s | 46 bit/s | 59 bit/s | Clean |
+| `psy_phase_600` (ERB adaptive phase, pilots <600 Hz) | **0.29** | 0.001 | -17.1 | 27 bit/s | 36 bit/s | 46 bit/s | Cleanest (FM lo 6.5 Hz) |
+| `psy_phase_strict` (pilots <450 Hz, 1% FM limit) | 0.34 | 0.002 | -16.2 | 32 bit/s | 42 bit/s | 53 bit/s | Clean |
+| `psy_full_600_m12` (`psy_phase_600` + DSSS −12 dB) | 0.41 | 0.004 | -12.4 | 30 bit/s | 41 bit/s | 53 bit/s | Clean |
+| `psy_full_600_m9` (`psy_phase_600` + DSSS −9 dB) | 0.52 | 0.006 | -10.7 | 33 bit/s | 45 bit/s | 60 bit/s | Clean |
+| **`psy_full` (pilots <450 Hz + DSSS −3 dB)** | 0.96 | 0.022 | -4.8 | **50 bit/s** | **71 bit/s** | **96 bit/s** | **Passable (Jeff, 2026-12-29)** |
+
+Jeff confirmed on A/B listening (`2026-12-29`) that **`psy_full` is passable** (~5.6× Layout v1 capacity at 0 dB in the oracle-pitch harness). Next step for Phase 2 integration: combine the psychoacoustic phase-depth / masked-DSSS embedder with Layout v2's blind cross-harmonic reference (`MODULATION.md`) and evaluate blind capacity through `c4_channel` (crystal filters + 20 Hz CFO + `NoisyPitchTracker`).
+
+
 
 
 
