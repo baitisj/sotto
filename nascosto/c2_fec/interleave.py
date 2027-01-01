@@ -123,6 +123,7 @@ class InterleaveConfig:
     max_trials_per_12s: int = 4         # the size and place come out of the coherence, so the first try is nearly always it
     blind_trials_per_12s: int = 24
     again_list_size: int = 256          # for the few blocks a second reading tries, whose place is known
+    unequal_two_layer: bool = False     # when True and g == 2, allocate 2/3 of places to block 0 (Layer 1) and 1/3 to block 1 (Layer 2)
 
     def __post_init__(self):
         if not self.block_sizes or any(b < 1 for b in self.block_sizes):
@@ -173,9 +174,12 @@ class Found:
 
 
 @lru_cache(maxsize=None)
-def _layout(span: int, g: int, n: int) -> tuple[np.ndarray, np.ndarray]:
+def _layout(span: int, g: int, n: int, unequal: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """For each place of a stretch: its block index (0..g-1) and coded bit index (0..n-1)."""
-    block = (np.arange(span)[:, None] + np.arange(COLS)[None, :]) % g
+    if unequal and g == 2:
+        block = (((np.arange(span)[:, None] + np.arange(COLS)[None, :]) % 3) == 2).astype(np.int64)
+    else:
+        block = (np.arange(span)[:, None] + np.arange(COLS)[None, :]) % g
     coded = np.empty((span, COLS), np.int64)
     st = polar.stride(n)
     for b in range(g):
@@ -189,8 +193,9 @@ def _layout(span: int, g: int, n: int) -> tuple[np.ndarray, np.ndarray]:
     return block.ravel(), coded.ravel()
 
 
-def _whitening(span: int, g: int, size: int) -> np.ndarray:
-    return hiss_fec._whitening(span, _SEED_TAG | size << 17 | span << 8 | g)
+def _whitening(span: int, g: int, size: int, unequal: bool = False) -> np.ndarray:
+    tag = _SEED_TAG | (0x00800000 if (unequal and g == 2) else 0)
+    return hiss_fec._whitening(span, tag | size << 17 | span << 8 | g)
 
 
 def _pairs(max_span: int, cfg: InterleaveConfig) -> list[tuple[int, int]]:
@@ -334,11 +339,23 @@ def encode(packets: Sequence[bytes], groups: Sequence[Group], n_slots: int,
     at = 0
     for i, grp in enumerate(groups):
         marks = (FIRST if i == 0 else 0) | (LAST if whole and i == len(groups) - 1 else 0)
-        info = np.stack([_frame_block(p, cfg, marks, size) for p in packets[at:at + grp.n_blocks]])
+        pkts = packets[at:at + grp.n_blocks]
         at += grp.n_blocks
+        if cfg.unequal_two_layer and grp.n_blocks == 2:
+            bits = np.zeros(grp.span * COLS, np.uint8)
+            for layer, p in enumerate(pkts):
+                sz = size_of([p], cfg)
+                n = cfg.coded(sz)
+                coded = polar.encode(_frame_block(p, cfg, marks, sz)[None], n, None)[0]
+                block, index = _layout(grp.span, 2, n, True)
+                m = block == layer
+                bits[m] = coded[index[m]] ^ _whitening(grp.span, 2, sz, True)[m]
+            out[grp.start_slot:grp.start_slot + grp.span] = bits.reshape(-1, COLS)
+            continue
+        info = np.stack([_frame_block(p, cfg, marks, size) for p in pkts])
         coded = polar.encode(info, cfg.coded(size), None)
-        block, index = _layout(grp.span, grp.n_blocks, cfg.coded(size))
-        bits = coded[block, index] ^ _whitening(grp.span, grp.n_blocks, size)
+        block, index = _layout(grp.span, grp.n_blocks, cfg.coded(size), cfg.unequal_two_layer)
+        bits = coded[block, index] ^ _whitening(grp.span, grp.n_blocks, size, cfg.unequal_two_layer)
         out[grp.start_slot:grp.start_slot + grp.span] = bits.reshape(-1, COLS)
     return out
 
@@ -367,11 +384,11 @@ def _try(soft: np.ndarray, cfg: InterleaveConfig, size: int) -> list[Tried]:
     return out
 
 
-def _soft(llr: np.ndarray, a: int, s: int, g: int, size: int, n: int, power: int = 1) -> np.ndarray:
+def _soft(llr: np.ndarray, a: int, s: int, g: int, size: int, n: int, power: int = 1, unequal: bool = False) -> np.ndarray:
     """The soft values of the g blocks of n bits of size bytes that slots a to a + s would hold, one after the other."""
-    block, index = _layout(s, g, n)
+    block, index = _layout(s, g, n, unequal)
     v = llr[a:a + s].ravel()
-    v = v * (1.0 - 2.0 * _whitening(s, g, size)) if power == 1 else v ** power
+    v = v * (1.0 - 2.0 * _whitening(s, g, size, unequal)) if power == 1 else v ** power
     return np.bincount(block * n + index, v, g * n)
 
 
@@ -388,12 +405,12 @@ def places(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig) -> l
             spread = {}                     # by code length: what the coherence comes to by chance, and how far it strays
             for size in cfg.block_sizes:
                 c, bits = (a, s, g, size), cfg.coded(size)
-                one = _soft(llr, *c, bits)
+                one = _soft(llr, *c, bits, unequal=cfg.unequal_two_layer)
                 if float(_info(one.reshape(g, -1)).max()) < cfg.min_probe_info:
                     continue
                 if len(one) not in spread:
-                    two = _soft(llr, *c, bits, 2)
-                    spread[len(one)] = two.sum(), math.sqrt(max(2.0 * float(two @ two - _soft(llr, *c, bits, 4).sum()), 0.0))
+                    two = _soft(llr, *c, bits, 2, unequal=cfg.unequal_two_layer)
+                    spread[len(one)] = two.sum(), math.sqrt(max(2.0 * float(two @ two - _soft(llr, *c, bits, 4, unequal=cfg.unequal_two_layer).sum()), 0.0))
                 mean, stray = spread[len(one)]
                 cands.append((float(one @ one - mean) / stray if stray > 0 else 0.0, c))
     cands.sort(reverse=True)
@@ -413,14 +430,98 @@ def by_repeats(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig =
             continue
         taken[a:a + s] = True
         bits = cfg.coded(size)
-        block, index = _layout(s, g, bits)
-        total = _soft(llr, a, s, g, size, bits)[block * bits + index] * (1.0 - 2.0 * _whitening(s, g, size))
+        block, index = _layout(s, g, bits, cfg.unequal_two_layer)
+        total = _soft(llr, a, s, g, size, bits, unequal=cfg.unequal_two_layer)[block * bits + index] * (
+            1.0 - 2.0 * _whitening(s, g, size, cfg.unequal_two_layer)
+        )
         out[a:a + s] = np.tanh((total.reshape(s, COLS) - llr[a:a + s]) / 2)
     return out
 
 
+def _soft_layer(llr: np.ndarray, a: int, s: int, layer: int, size: int, n: int, power: int = 1) -> np.ndarray:
+    """Soft values for one layer (0 = 2/3 places, 1 = 1/3 places) of an asymmetric 2-layer group."""
+    block, index = _layout(s, 2, n, True)
+    m = block == layer
+    v = llr[a:a + s].ravel()[m]
+    if power == 1:
+        v = v * (1.0 - 2.0 * _whitening(s, 2, size, True)[m])
+    else:
+        v = v ** power
+    return np.bincount(index[m], v, n)
+
+
+def _decode_two_layer(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig) -> list[Found]:
+    """Decode asymmetric 2-layer groups where Layer 0 (2/3 places) and Layer 1 (1/3 places) have independent sizes."""
+    llr = np.asarray(llr, float)
+    n = len(llr)
+    blind = pattern_row is None
+    first_bar = cfg.blind_first_threshold if blind else cfg.first_threshold
+
+    # 1. Rank (a, s, s0) candidates for Layer 0 by repeated-bit coherence
+    cands0: list[tuple[float, int, int, int]] = []
+    for s in cfg.spans:
+        if s > n or s < 2 * cfg.min_slots_per_block:
+            continue
+        for a in range(0 if blind else (-int(pattern_row)) % STEP, n - s + 1, 1 if blind else STEP):
+            spread = {}
+            for size in cfg.block_sizes:
+                bits = cfg.coded(size)
+                one = _soft_layer(llr, a, s, 0, size, bits)
+                if float(_info(one[None])[0]) < cfg.min_probe_info:
+                    continue
+                if bits not in spread:
+                    two = _soft_layer(llr, a, s, 0, size, bits, 2)
+                    spread[bits] = two.sum(), math.sqrt(max(2.0 * float(two @ two - _soft_layer(llr, a, s, 0, size, bits, 4).sum()), 0.0))
+                mean, stray = spread[bits]
+                cands0.append((float(one @ one - mean) / stray if stray > 0 else 0.0, a, s, size))
+    cands0.sort(reverse=True)
+
+    found: list[Found] = []
+    covered = np.zeros(n, bool)
+    budget = max(1, int(round((cfg.blind_trials_per_12s if blind else cfg.max_trials_per_12s) * max(n / 375.0, 1.0))))
+    left = budget
+    for _z, a, s, s0 in cands0:
+        if left <= 0:
+            break
+        if covered[a:a + s].any():
+            continue
+        left -= 1
+        soft0 = _soft_layer(llr, a, s, 0, s0, cfg.coded(s0))[None]
+        res0 = _try(soft0, cfg, s0)[0]
+        if res0 is None or res0[1] < first_bar:
+            continue
+        covered[a:a + s] = True
+        found.append(Found(a, a + s, 2, 0, *res0, s0))
+
+        # Layer 0 confirmed at (a, s): rank Layer 1 sizes at the same (a, s) and probe top 4
+        cands1: list[tuple[float, int]] = []
+        spread1 = {}
+        for s1 in cfg.block_sizes:
+            bits1 = cfg.coded(s1)
+            one1 = _soft_layer(llr, a, s, 1, s1, bits1)
+            if float(_info(one1[None])[0]) < cfg.min_probe_info:
+                continue
+            if bits1 not in spread1:
+                two1 = _soft_layer(llr, a, s, 1, s1, bits1, 2)
+                spread1[bits1] = two1.sum(), math.sqrt(max(2.0 * float(two1 @ two1 - _soft_layer(llr, a, s, 1, s1, bits1, 4).sum()), 0.0))
+            mean1, stray1 = spread1[bits1]
+            cands1.append((float(one1 @ one1 - mean1) / stray1 if stray1 > 0 else 0.0, s1))
+        cands1.sort(reverse=True)
+        for _z1, s1 in cands1[:4]:
+            soft1 = _soft_layer(llr, a, s, 1, s1, cfg.coded(s1))[None]
+            res1 = _try(soft1, cfg, s1)[0]
+            if res1 is not None and res1[1] >= cfg.group_threshold and res1[3] == res0[3]:
+                found.append(Found(a, a + s, 2, 1, *res1, s1))
+                break
+
+    found.sort(key=lambda f: (f.start_slot, f.order_in_group))
+    return found
+
+
 def decode(llr: np.ndarray, pattern_row: int | None,
            cfg: InterleaveConfig = InterleaveConfig()) -> list[Found]:
+    if cfg.unequal_two_layer:
+        return _decode_two_layer(llr, pattern_row, cfg)
     """Decode interleaved groups from [slots, 168] LLRs in nats (positive favours 1).
 
     When pattern_row is given (from C5's hiss lock), candidate group starts align to the
@@ -464,7 +565,7 @@ def decode(llr: np.ndarray, pattern_row: int | None,
         a, s, g, size = c
         if covered[a:a + s].any() or left <= 0:
             return
-        soft = _soft(llr, *c, cfg.coded(size)).reshape(g, -1)
+        soft = _soft(llr, *c, cfg.coded(size), unequal=cfg.unequal_two_layer).reshape(g, -1)
         take = [int(b) for b in np.argsort(-_info(soft)) if int(b) not in tried][:min(count, left)]
         if not take:
             return
@@ -571,8 +672,8 @@ class InterleavedFec:
         for f in self.last_found:
             span = f.end_slot - f.start_slot
             coded = polar.encode(_frame_block(f.payload, cfg, f.marks, f.size)[None], cfg.coded(f.size), None)[0]
-            block, index = _layout(span, f.n_blocks, cfg.coded(f.size))
-            sign = 2.0 * (coded[index] ^ _whitening(span, f.n_blocks, f.size)) - 1.0
+            block, index = _layout(span, f.n_blocks, cfg.coded(f.size), cfg.unequal_two_layer)
+            sign = 2.0 * (coded[index] ^ _whitening(span, f.n_blocks, f.size, cfg.unequal_two_layer)) - 1.0
             out[f.start_slot:f.end_slot] += np.where(block == f.order_in_group, sign, 0.0).reshape(-1, COLS)
         return out[:n_slots]
 
@@ -613,7 +714,7 @@ class InterleavedFec:
             rest = [j for j in range(g) if j not in {f.order_in_group for f in fs}]
             if not rest:
                 continue
-            soft = _soft(llr, a, b - a, g, fs[0].size, cfg.coded(fs[0].size)).reshape(g, -1)
+            soft = _soft(llr, a, b - a, g, fs[0].size, cfg.coded(fs[0].size), unequal=cfg.unequal_two_layer).reshape(g, -1)
             for j, res in zip(rest, _try(soft[rest], longer, fs[0].size)):
                 if res is not None and res[1] >= cfg.group_threshold and res[3] == fs[0].marks:
                     kept.append(Found(a, b, g, j, *res, fs[0].size))
