@@ -7,7 +7,7 @@ import numpy as np
 from scipy.signal import lfilter
 import torch
 
-from nascosto.c6_neural.features import FPS, HOP
+from nascosto.c6_neural.features import FPS, HOP, SR
 from nascosto.c6_neural.place import UNKNOWN, frames, phones
 from nascosto.contracts import PhonemeEvent
 
@@ -18,9 +18,19 @@ def roughen(x: np.ndarray, rng) -> np.ndarray:
     """More noise and another tone, so that no recording is ever heard twice the same."""
     if rng.random() < 0.5:
         x = lfilter([1, rng.uniform(-0.5, 0.5)], [1, rng.uniform(-0.3, 0.3)], x)
-    if rng.random() < 0.6:
-        x = x + rng.normal(0, 1, len(x)) * x.std() * 10 ** (rng.uniform(-14, 1) / 20)
+    if rng.random() < 0.7:
+        x = x + hiss_of_a_receiver(len(x), rng) * x.std() * 10 ** (rng.uniform(-14, 14) / 20)
     return x
+
+
+def hiss_of_a_receiver(n: int, rng) -> np.ndarray:
+    """Noise of power 1 in the passband of a sideband receiver, at 12 kHz. prepare.py's receptions go down to -6 dB; this takes
+    them to where only a burst still brings the words."""
+    f = np.fft.rfftfreq(n, 1 / SR)
+    low, high, slope = rng.uniform(150, 350), rng.uniform(2600, 3000), rng.uniform(20, 120)
+    pass_ = 1 / (1 + np.exp(np.clip((low - f) / slope, -50, 50))) / (1 + np.exp(np.clip((f - high) / slope, -50, 50)))
+    y = np.fft.irfft(np.fft.rfft(rng.normal(0, 1, n)) * pass_, n)
+    return y / (y.std() + 1e-12)
 
 
 def spans_of(said) -> np.ndarray:

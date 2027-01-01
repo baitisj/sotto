@@ -39,16 +39,18 @@ Eight test clips, one set of noise, the messages delivered whole, from the real 
 
 - C6's own voice says the words clearly, but in its own way at every level. This one gets closer to the talker as the signal gets better, so it
   also beats plain SSB at 6 and 9 dB, and the receiver no longer goes back to plain SSB there.
-- At -3 dB it gets no more words right than C6's own voice. Below that, C6's own voice is ahead (`pipeline/README.md`).
-- **The weaker the voice, the less the audio has to say** (`level_db`, `HEARD_WHEN`, `HEARD_HOW`). Followed blindly it garbled the words: 47% wrong at -15 dB. Without it
-  the talker is gone. So from about -4 dB down the spectrum made with the audio is averaged with one made from the words alone, half and half from -6 to -10 dB, and
-  from -13 dB only the words speak. Messages get that far only with a burst (`pipeline/README.md`). Word errors in percent and STOI, 8 clips, by the voice's mean level:
+- At -3 dB it gets no more words right than C6's own voice.
+- **Version 2 also hears weak signals** (release `nascosto-voice-2`; the table above is version 1). It was trained on down to about -15 dB, where version 1 stopped
+  at -6. Version 1 lost track of when things were said, garbled the words, and had to be told to listen less. Version 2 always listens, and nothing has to be told.
+  Eight clips with a burst, level over the voice's active frames; word errors in percent, STOI, and how often the pitch is the talker's own (within 10%):
 
-  | | -3 dB | -5 | -7 | -9 |
-  |---|---|---|---|---|
-  | audio only | 12, 0.73 | 13, 0.69 | 23, 0.58 | 37, 0.47 |
-  | half and half | 9, 0.71 | 8, 0.67 | 8, 0.60 | 10, 0.50 |
-  | words only | 7, 0.57 | 8, 0.56 | 7, 0.51 | 12, 0.44 |
+  | | 0 dB | -3 | -6 | -9 | -14 |
+  |---|---|---|---|---|---|
+  | version 1, its spectrum averaged with one made from the words alone | | 7, 0.78, 77% | 8, 0.70, 55% | 9, 0.59, 44% | 9, 0.30, 16% |
+  | version 2 | 5, 0.81 | 9, 0.78, 79% | 10, 0.73, 71% | 9, 0.64, 59% | 7, 0.36, 28% |
+
+  Other noise and fading say the same: STOI up by 0.00 to 0.04, word errors between about 2 points better and 2 worse. What did most is the timing. Phonemes within 60 ms of
+  their place at -6, -9, -12 dB: 89, 66, 29% before, 95, 87, 63% now. With perfect timing version 1 would reach STOI 0.66 at -9 dB, so the rest is noise.
 - DNSMOS, a model of how good speech sounds to people, at 0 dB: 3.1. C6's own voice 3.0, plain SSB 1.4, the clean recordings 3.3. **One listener's ear
   counts for more, and hasn't been asked yet.**
 - It needs the message. Without one it mumbles (84 to 99% word errors), so the listener then hears the audio as received.
@@ -82,3 +84,6 @@ python -m nascosto.c6_neural.train.fit where place.pt speech/*.pkl
 python -m nascosto.c6_neural.train.fit mel mel.pt 120 speech/HELD_OUT.pkl speech/OTHERS*.pkl
 python -m nascosto.c6_neural.train.export $V place.pt mel.pt nascosto-voice
 ```
+
+Version 2 went on from version 1's networks (`--start`): 35 minutes of `place` at `--rate 6e-4`, then 40 of `mel` at `--rate 5e-4`, with more noise added on the
+way (`train/data.py`).
