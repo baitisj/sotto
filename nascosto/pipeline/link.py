@@ -63,6 +63,26 @@ CARRIERS = (
 )
 
 
+def _split_events_two_layer(events: Sequence[PhonemeEvent]) -> tuple[list[PhonemeEvent], list[PhonemeEvent]]:
+    """Split a PhonemeEvent sequence into two word-aligned layers at the midpoint word boundary."""
+    ev = list(events)
+    if not ev:
+        return [], []
+    spaces = [i for i, e in enumerate(ev) if e.ph_id == S.SPACE]
+    if not spaces:
+        return ev, []
+    mid = spaces[max(0, int(len(spaces) * 0.35))]
+    ev1 = ev[:mid]
+    ev2 = ev[mid + 1:]
+    if ev1 and ev1[-1].ph_id != S.EOS:
+        t_end = ev1[-1].start_ms + ev1[-1].dur_ms
+        ev1 = ev1 + [PhonemeEvent(S.EOS, t_end, 1, 255)]
+    if ev2 and ev2[0].ph_id != S.BOS:
+        t0 = ev2[0].start_ms
+        ev2 = [PhonemeEvent(S.BOS, 0, max(1, t0), 255)] + ev2
+    return ev1, ev2
+
+
 @dataclass(frozen=True)
 class PipelineConfig:
     """What the two ends must agree on. By default a message is one length-4096 boxplus polar block of up to 64 bytes and
@@ -104,21 +124,28 @@ class PipelineConfig:
     #                                         low). One choice for the whole message: a switch inside it costs words.
     prep: PrepConfig | None = PrepConfig()  # compress and level the voice before marking (voice_prep.py)
     one_stream: bool = True         # the packets are pieces of one stream: fewer bits, no use one by one
+    two_layer: bool = False         # split into 2 standalone layers (2/3 energy on Layer 1, 1/3 on Layer 2)
 
     def __post_init__(self):
         if self.carriers not in CARRIERS:
             raise ValueError(f"carriers must be one of {CARRIERS}: {self.carriers!r}")
-        if self.one_stream and not (self.whole_only and self.interleaved):
+        if self.one_stream and not self.two_layer and not (self.whole_only and self.interleaved):
             raise ValueError("one_stream needs whole_only and interleaved: a piece of a stream says nothing by itself")
 
     def codec(self, lm=None) -> WordCodec:
         return WordCodec(
-            packet_bytes=None if self.one_stream else self.packet_bytes,
+            packet_bytes=None if (self.one_stream or self.two_layer) else self.packet_bytes,
             anchor_interval_ms=self.anchor_interval_ms,
             lm=lm,
         )
 
     def packets(self, events: Sequence[PhonemeEvent], lm=None) -> list[bytes]:
+        if self.two_layer:
+            ev1, ev2 = _split_events_two_layer(events)
+            c = self.codec(lm=lm)
+            b1 = c.pack(ev1) if ev1 else b""
+            b2 = c.pack(ev2) if ev2 else b""
+            return [b1, b2] if (b1 and b2) else ([b1] if b1 else ([b2] if b2 else []))
         if not self.one_stream:
             return self.codec(lm=lm).packets(events)
         return cut(self.codec(lm=lm).pack(events), self.interleaved_fec().cfg)
@@ -139,12 +166,13 @@ class PipelineConfig:
     def interleaved_fec(self) -> InterleavedFec:
         cfg = InterleaveConfig(
             kernel=self.kernel,
-            group_sizes=self.group_sizes,
+            group_sizes=(2,) if self.two_layer else self.group_sizes,
             spans=self.mixed_spans,
             min_block_info=self.min_block_info,
             voiced_cap=self.voiced_cap,
+            unequal_two_layer=self.two_layer,
         )
-        if self.one_stream:
+        if self.one_stream or self.two_layer:
             cfg = replace(cfg, block_sizes=self.block_sizes, coded_bits=self.message_coded_bits, list_size=self.message_list_size)
         else:
             cfg = replace(cfg, block_sizes=(self.packet_bytes,), coded_bits=self.coded_bits, list_size=self.list_size,
@@ -370,13 +398,18 @@ class Receiver:
         Without them, and with whole_only, a message with a piece missing leaves the audio as it was heard. So does a
         strong signal, but then the events are there to show, and synth asks for the voice to be made anyway. The neural
         voice speaks at any level: it is clearer than the received audio even at 9 dB."""
-        whole_only = self.cfg.whole_only and self.cfg.interleaved
+        whole_only = self.cfg.whole_only and self.cfg.interleaved and not self.cfg.two_layer
         if events is None and runs is None and whole_only and not heard.whole:
             return Received(np.asarray(heard.pcm, np.float32), [], heard, False)
         if events is None:
             n10 = A.n_frames(len(heard.pcm))
-            events = timed_events(runs_from_blocks(heard.blocks) if runs is None else runs, self.codec, heard.cues, n10,
-                                  heard.shift_ms)
+            if self.cfg.two_layer and runs is None:
+                ok = [b for b in heard.blocks if b.crc_ok]
+                layer_runs = [Run(b.start_slot, [b.payload]) for b in ok]
+                events = timed_events(layer_runs, self.codec, heard.cues, n10, heard.shift_ms)
+            else:
+                events = timed_events(runs_from_blocks(heard.blocks) if runs is None else runs, self.codec, heard.cues, n10,
+                                      heard.shift_ms)
         c6 = self.c6
         if whole_only and events and self.cfg.plain_above_db is not None and self.voice is None:
             if self._level(heard, events) >= self.cfg.plain_above_db:
