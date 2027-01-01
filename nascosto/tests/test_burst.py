@@ -122,3 +122,18 @@ def test_settings():
         PipelineConfig(burst_s=1, two_layer=True)
     with pytest.raises(ValueError):
         replace(WEAK, carriers="modeh")
+
+
+def test_a_burst_brings_no_more_noise_with_it(voice, sent):
+    """C4's level_s: the same noise for the same voice, burst or not."""
+    cfg = ChannelConfig(snr_db=-3.0, filter_preset="ssb_crystal8", seed=1)
+    for ref in ("mean", "active"):
+        powers = []
+        for pcm, level_s in (
+            (sent.pcm[:len(voice)], None),
+            (sent.pcm, len(voice) / SR),
+            (sent.pcm, None),
+        ):
+            powers.append(HfSsbChannel(snr_ref=ref, level_s=level_s).apply_parts(pcm, cfg)["info"]["noise_band_power"])
+        assert powers[1] == pytest.approx(powers[0], rel=0.03)
+        assert powers[2] > 1.3 * powers[0]

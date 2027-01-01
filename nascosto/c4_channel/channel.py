@@ -120,7 +120,9 @@ class HfSsbChannel:
     """Deterministic HF SSB channel. Implements nascosto.contracts.ChannelSim."""
 
     def __init__(self, filter_stages: tuple[str, ...] = ("tx", "rx"), snr_ref: str = "mean",
-                 random_carrier_phase: str = "when_offset"):
+                 random_carrier_phase: str = "when_offset", level_s: float | None = None):
+        """level_s: snr_db is over the signal's first level_s seconds, not all of it: a loud burst after a voice would
+        otherwise count as voice, and bring more noise with it."""
         for s in filter_stages:
             if s not in ("tx", "rx"):
                 raise ValueError(f"filter stage must be 'tx' or 'rx': {s!r}")
@@ -130,6 +132,7 @@ class HfSsbChannel:
             raise ValueError(f"bad random_carrier_phase: {random_carrier_phase!r}")
         self.filter_stages = tuple(filter_stages)
         self.snr_ref = snr_ref
+        self.level_s = level_s
         self.random_carrier_phase = random_carrier_phase
         self.last_info: dict[str, Any] = {}
 
@@ -155,10 +158,9 @@ class HfSsbChannel:
         n = len(x)
 
         tx = flt.apply(x) if (flt is not None and "tx" in self.filter_stages) else x
-        if self.snr_ref == "active":
-            s_pow = active_band_power(tx, sr)
-        else:
-            s_pow = band_power(tx, sr)
+        level = slice(None if self.level_s is None else int(self.level_s * sr))
+        power = active_band_power if self.snr_ref == "active" else band_power
+        s_pow = power(tx[level], sr)
 
         need_analytic = cfg.fading_profile != "none" or cfg.cfo_hz != 0.0 or \
             self.random_carrier_phase == "always"
@@ -196,7 +198,7 @@ class HfSsbChannel:
         if cfg.agc_clip_db is not None:
             out = _agc(out, sr, float(cfg.agc_clip_db))
 
-        sig_band = active_band_power(sig, sr) if self.snr_ref == "active" else band_power(sig, sr)
+        sig_band = power(sig[level], sr)
         info = {
             "config": asdict(cfg),
             "sr": sr,

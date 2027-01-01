@@ -8,6 +8,7 @@ from dataclasses import replace
 
 import numpy as np
 
+from nascosto.c3_wm_tx.hiss import BURST_UNIT
 from nascosto.contracts import HISS_LLR_PER_NAT, AnalogCue, HissSlotRx, WmSlotRx
 
 from . import tracker as tr
@@ -131,11 +132,17 @@ class WmReceiver:
         the coupled pitch track and re-correlates hiss cells (reusing Pass 1's lock) to upgrade the
         hiss LLRs."""
         hiss_slots = self.demodulate_hiss(pcm_rx, sr, df_hint=df_hint)
-        modeh_slots, cues = self.demodulate(pcm_rx, sr, bits_per_slot=BITS_V2, hiss_info=self.last_hiss)
+        # a burst is no voice: what follows the pitch and the static hears only what comes before it
+        x = np.asarray(pcm_rx, float)
+        end, units = self.last_hiss.get("burst", (None, 0))
+        first = len(x) if end is None else int(self.last_hiss["start"]) + (end - units * BURST_UNIT) * SLOT
+        first = first if first >= sr else len(x)
+        modeh_slots, cues = self.demodulate(x[:first], sr, bits_per_slot=BITS_V2, hiss_info=self.last_hiss)
         if sic and has_hiss_lock(self.last_hiss) and "track" in self.last:
-            x = np.asarray(pcm_rx, float)
-            pcm_clean = subtract_voice_harmonics(x, self.last_hiss, self.last["track"])
-            if pcm_clean is not x:
+            voice = x[:first]
+            pcm_clean = subtract_voice_harmonics(voice, self.last_hiss, self.last["track"])
+            if pcm_clean is not voice:
+                pcm_clean = np.concatenate([pcm_clean, x[first:]])
                 rd2 = HissReader(self.ph)
                 L2, start2, info2 = rd2.read_locked(pcm_clean, self.last_hiss)
                 q2 = np.clip(np.round(L2 * HISS_LLR_PER_NAT), -127, 127).astype(int)

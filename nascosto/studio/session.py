@@ -205,7 +205,7 @@ class Session:
         if m is None:
             raise CodecError("encode first")
         from nascosto.c4_channel import HfSsbChannel
-        heard = HfSsbChannel(snr_ref="active").apply(m.pcm, self.channel_config())
+        heard = HfSsbChannel(snr_ref="active", level_s=m.info.get("voice_s")).apply(m.pcm, self.channel_config())
         c = self.settings.channel
         t = Take(heard, "received", {"simulated": True, "snr_db": c.snr_db, "cfo_hz": c.cfo_hz,
                                      "filter": c.filter_preset, "fading": c.fading_profile})
@@ -341,6 +341,8 @@ class Session:
             if self._wait(ps.lead_in_ms / 1000):
                 state("sending")
                 play_t0 = time.monotonic()
+                if hasattr(self.backend, "voice_s"):
+                    self.backend.voice_s = marked.info.get("voice_s")       # a burst after it is no voice: see C4's level_s
                 play = self.backend.play(self.device("output", "tx_out"), marked.pcm, self.settings.audio.tx_gain_db)
                 self._play = play
                 rep.rx_starts_at_s = max(0.0, play_t0 - cap_t0 + getattr(play, "offset_s", 0.0)) if capture else None

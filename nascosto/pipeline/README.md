@@ -93,8 +93,10 @@ Word errors with everything real and the neural voice, 1-second burst, percent o
 - The 15 at 2 seconds and -12 dB was 14 at first. One take was lost because a fade hid half of the burst; with that mended only this take was read again.
 - 2 seconds reach about 3 dB further than 1. In fading they help no more: what is lost there lay in a fade longer than the burst.
 - **No false find** in 80 takes without a message (voice, noise, a steady tone, a loud burst of plain noise). Their evidence reached 20 nats, where a find needs 36.
-- **Under about -5 dB the neural voice no longer listens to the audio.** It looked there for when each word was said, and got 47% of the words wrong at -15 dB though
-  every one had arrived. Now it speaks them from the message alone, at a usual pace and in a voice that isn't the talker's.
+- **The neural voice believes weak audio less** (`c6_neural/README.md`). It looked there for when each word was said, and got 47% of the words wrong at -15 dB though
+  every one had arrived. Now it blends what it hears with the words, and from about -13 dB speaks from the words alone, in a voice that isn't the talker's.
+- **The burst costs the voice nothing.** At -3 dB with and without one: word errors 7% and 7%, STOI 0.78 and 0.78. C4's `snr_db` has to be taken over the voice alone for that
+  (`HfSsbChannel(level_s=...)`): a burst counted as voice brings 2 to 3 dB more noise.
 - Slot 0 is up to a second before the voice, so `starts_at_s` has to be right to half a second.
 - Simulated only. Settings were tried on the same 8 clips, with other noise. A real transmitter's ALC may turn a full-power burst down. It is a second of data-like emission
   in a voice transmission: check that it suits the band and your licence before sending it.
