@@ -117,7 +117,7 @@ def _where(job) -> str:
             u["placed"] = []
             for x in u["received"]:
                 odds, log_frames = net(torch.from_numpy(features(x / 32000))[None], ids, marks, torch.ones(1, len(said)))
-                at = place(torch.log_softmax(odds[0], -1).numpy(), log_frames[0].numpy(), said, None)
+                at = place(torch.log_softmax(odds[0], -1).numpy(), log_frames[0].numpy(), said)
                 u["placed"].append(at.astype(np.int32))
                 off.append(np.abs(at[:, 0] * 256 / 24 - [p.start_ms for p in said]))
     with open(path + ".new", "wb") as f:

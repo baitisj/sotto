@@ -148,7 +148,7 @@ def test_only_a_whole_message_is_spoken():
 
 @pytest.mark.parametrize("snr", [0.0, 18.0])
 def test_another_voice_speaks_every_whole_message(snr):
-    """At any level. It gets the audio, the phonemes with rough times, the tuning error and the voice's level over the noise; and
+    """At any level. It gets the audio, the phonemes with rough times and the tuning error; and
     nothing when a packet is lost."""
     pcm, events = dict(C7.load_corpus())[CLIP], reference_events()[CLIP]
     sent = Transmitter(cfg=PipelineConfig(block_sizes=(16,))).send(pcm, events=events)
@@ -157,8 +157,7 @@ def test_another_voice_speaks_every_whole_message(snr):
     asked = []
 
     class Voice:
-        def speak(self, pcm, events, df_hz, level_db):
-            assert abs(level_db - snr) < 6.0
+        def speak(self, pcm, events, df_hz):
             asked.append((len(pcm), len(events), df_hz))
             return np.full(len(pcm), 0.5, np.float32)
 

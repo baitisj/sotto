@@ -16,10 +16,9 @@ from nascosto.contracts import PhonemeEvent
 from .features import FPS
 
 LONGEST = 45                # frames a phoneme may last, 0.48 s
-ODDS_WEIGHT = 0.35          # neighbouring frames hear much the same: their odds count for less
+ODDS_WEIGHT = 0.1           # neighbouring frames hear much the same: their odds count for less
 LENGTH_SPREAD = 0.35        # of a phoneme's length, natural log
 PAUSE_COST = 2.0
-NEAR_MS, FAR_COST = 300.0, 8.0      # how far from the events' own times, and the most that being further can cost
 FLOOR = -12.0
 _NEVER = -1e18
 
@@ -52,10 +51,9 @@ def phones(events: Iterable[PhonemeEvent]) -> list[Phone]:
     return out
 
 
-def place(log_odds: np.ndarray, log_frames: np.ndarray, said: Sequence[Phone], near_ms: float | None = NEAR_MS) -> np.ndarray:
+def place(log_odds: np.ndarray, log_frames: np.ndarray, said: Sequence[Phone]) -> np.ndarray:
     """log_odds [frames, phonemes + 1], the last one silence; log_frames [phonemes] -> [phonemes, 2], first frame and end.
-
-    near_ms: how much the times in `said` are to be trusted; None: not at all."""
+    The times in `said` aren't used."""
     n_frames, n = len(log_odds), len(said)
     odds = ODDS_WEIGHT * np.maximum(log_odds, FLOOR)
     sums = np.concatenate([np.zeros((1, n + 1)), np.cumsum(odds, 0)])
@@ -77,8 +75,6 @@ def place(log_odds: np.ndarray, log_frames: np.ndarray, said: Sequence[Phone], n
         if k == 0 or p.new_word:
             best, paused[k] = pause(best, PAUSE_COST if k else 0.0)
         start = best - sums[:, k]
-        if near_ms is not None:
-            start = start - np.minimum((at * 1000 / FPS - p.start_ms) ** 2 / (2 * near_ms ** 2), FAR_COST)
         ways = np.full((n_frames + 1, LONGEST), _NEVER)
         for j in range(min(LONGEST, n_frames)):
             ways[j + 1:, j] = start[:n_frames - j] - (lengths[j] - log_frames[k]) ** 2 / (2 * LENGTH_SPREAD ** 2)

@@ -472,7 +472,7 @@ class Receiver:
     def _voice(self, c6: C6Config, events: Sequence[PhonemeEvent], heard: Heard) -> tuple[np.ndarray, np.ndarray]:
         """What the voice makes of it, and its synthesizer's part by itself."""
         if self.voice is not None and events:
-            pcm = self.voice.speak(heard.pcm, events, heard.df_hz, self._level(heard, events))
+            pcm = self.voice.speak(heard.pcm, events, heard.df_hz)
             return pcm, pcm
         s = HybridSynth(c6)
         pcm = s.reconstruct(events, heard.cues, heard.pcm)

@@ -50,7 +50,7 @@ Phonemes come from one of:
 ## The neural voice
 
 Press `Get the voice` beside step 4a once. It downloads the [neural voice](../c6_neural/README.md) from
-[sotto's release](https://github.com/baitisj/sotto/releases/tag/nascosto-voice-1) (105 MB, checked against pinned
+[sotto's release](https://github.com/baitisj/sotto/releases/tag/nascosto-voice-2) (105 MB, checked against pinned
 SHA-256s) and, if this Python lacks it, `onnxruntime` (needs pip), into `~/.local/share/nascosto-studio/`. From then on
 Decode speaks with it: it makes the voice from the received audio and the hidden words together, so it sounds like the
 talker. Untick "Decode with the neural voice" in the Codec tab to compare with C6's own synthesizer. If you have the
