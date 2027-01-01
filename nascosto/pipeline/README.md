@@ -58,6 +58,50 @@ Word errors of the marked voice as an ordinary receiver hears it, 20 Hz off tune
 - Everything sent now peaks at 0.85 of full scale. Before, a loud recording could go over full scale once marked (+1.3 dB in one clip), and a quiet one lost
   slots: 72 of 116 left at 40 dB under.
 
+## A burst after the voice, for very weak signals
+
+`PipelineConfig(burst_s=1)` at the sender, off unless asked for. In Studio: "Burst after the voice" in the Codec tab. The receiver finds a burst by itself.
+
+Under the voice the hiss has to stay quiet, and below -4 dB it carries too little: about 300 bits in a 12 s clip at -6 dB, where a message needs 400.
+So after the last word the same hiss goes on by itself for about a second, on all its tones alike, at the full power the voice's peaks had. That second is worth more
+than all the hiss under the voice. The voice itself is sent as before.
+
+Whole messages of 8 clips at the same peak power, 50 Hz off tune, compression on at both. The level is the voice's mean as sent over the noise, 300-2700 Hz:
+
+| | -3 dB | -6 | -9 | -12 | -15 | -18 |
+|---|---|---|---|---|---|---|
+| no burst | 8 of 8 | 2 | 0 | | | |
+| **1 second** | | | 8 of 8 | 8 of 8 | 16 of 16 | 0 of 8 |
+| **2 seconds** | | | | | | 6 of 8 |
+
+In mild fading (`watterson_good`), of 16:
+
+| | -6 dB | -9 | -12 |
+|---|---|---|---|
+| 1 second | 16 | 15 | 15 |
+| 2 seconds | 16 | 15 | 15 |
+
+Word errors with everything real and the neural voice, 1-second burst, percent of 8 clips:
+
+| | -5 dB | -9 | -12 | -15 | fading, -9 dB |
+|---|---|---|---|---|---|
+| plain SSB | 90 | 100 | 100 | 100 | 98 |
+| **decoded** | 9 | 9 | 8 | 8 | 21 (one message of 8 lost) |
+
+- **Everyone listening hears the burst**, as a short rush of noise as loud as the voice's peaks. The receiver's own output is silent there.
+- **Length:** 1 or 2 seconds for each packet, and a packet is up to 64 bytes, 15 to 25 seconds of speech. Overs of 24 and 36 s (two packets) came through whole at -14 dB.
+- The 15 at 2 seconds and -12 dB was 14 at first. One take was lost because a fade hid half of the burst; with that mended only this take was read again.
+- 2 seconds reach about 3 dB further than 1. In fading they help no more: what is lost there lay in a fade longer than the burst.
+- **No false find** in 80 takes without a message (voice, noise, a steady tone, a loud burst of plain noise). Their evidence reached 20 nats, where a find needs 36.
+- **Under about -5 dB the neural voice no longer listens to the audio.** It looked there for when each word was said, and got 47% of the words wrong at -15 dB though
+  every one had arrived. Now it speaks them from the message alone, at a usual pace and in a voice that isn't the talker's.
+- Slot 0 is up to a second before the voice, so `starts_at_s` has to be right to half a second.
+- Simulated only. Settings were tried on the same 8 clips, with other noise. A real transmitter's ALC may turn a full-power burst down. It is a second of data-like emission
+  in a voice transmission: check that it suits the band and your licence before sending it.
+
+Also tried, on 3 clips, bits of information at -9 dB (a message needs about 400): today's hiss 120, 5 dB louder 290, an even hiss 6 dB under the voice 620, 3 dB under it 1090, a 1-second burst 850.
+The even hiss is as strong, but it is there for the whole over, on top of the words.
+
 ## Gates
 
 With the neural voice. With C6's own, M3 fails on STOI (0.64) and M4 on gain (0.6 dB).
@@ -202,9 +246,9 @@ Nothing lost, a third set of recordings, by C6's estimate of the voice's level o
 ## What to do next
 
 1. **On the air.** Everything here is simulated.
-2. **Fades longer than the message.** Nothing the receiver does can bring back what never arrived. The message would have to go on after the voice, or be
-   sent again.
-3. **Below -3 dB** the message would have to be a third of its size, or be sent for longer than the voice lasts.
+2. **Fades longer than the message.** Nothing the receiver does can bring back what never arrived. The message would have to be sent again in the next over,
+   and the receiver add the two up.
+3. **Below -3 dB** there is now the burst, above. Without one the message would have to be a third of its size.
 4. **Smaller messages still.** Since the tables above were measured, two word tables and a list of rare words have made messages 6% smaller
    (`c1_phoneme/README.md`). Whole messages of 32, four sets of noise, compression off, the old messages and the new ones in the same noise:
 

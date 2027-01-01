@@ -88,3 +88,11 @@ def test_a_weak_signal_becomes_clear():
     assert len(out) == len(pcm) and np.abs(out).max() <= 0.99
     assert stoi(pcm, out, 16000) > 0.72
     assert FPS == 93.75
+
+
+@pytest.mark.skipif(find_voice() is None, reason="needs the networks in $NASCOSTO_VOICE")
+def test_a_lost_signal_is_spoken_from_the_words_alone():
+    voice, events = NeuralVoice(find_voice()), reference_events()["libri_251_m"]
+    rng = np.random.default_rng(3)
+    a, b = (voice.speak(rng.normal(0, 0.1, 12 * 16000), events, 50.0, -15.0) for _ in range(2))
+    assert np.allclose(a, b, atol=1e-3) and np.std(a) > 0.01

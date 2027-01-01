@@ -35,6 +35,7 @@ from scipy import signal
 
 from nascosto.c3_wm_tx.hiss import (
     BITS,
+    BURST_UNIT,
     KNOWN,
     N_TONES,
     PERIOD,
@@ -79,6 +80,11 @@ class HissParams:
         1.4,
     )
     static_pct_ratio = 0.8     # the 5th percentile of slot level over the static's own level
+    burst_least = 0.05         # a stretch of hiss by itself after the voice: its known cells add up at least this well (0 by chance, 1 at
+    burst_share = 0.5          # best), and explain this much of what is above the static
+    burst_rough = 0.05         # of its power: what the sender's rounded peaks and the channel leave as noise
+    burst_looks = 2            # loud stretches searched for a burst
+    burst_places = 3           # places there compared by evidence with the rest
     erase_nats = 0.0           # weaker bits are sent as erasures
 
     def __init__(self, **kw):
@@ -214,14 +220,44 @@ class HissReader:
 
     def weighed(self, a, y, df, start, n):
         """a: analytic() audio, or thin() audio for a quick look. Cells weighed as C3's reader weighs them: by how loud the hiss probably is there over the
-        static plus whatever voice is in the cell. -> (weighed cells, raw cell power, expected gain)."""
+        static plus whatever voice is in the cell. -> (weighed cells, each one's noise, expected gain)."""
         c = (thin_cells if a.dtype == np.complex64 else cells)(a, df, start, n)
         e = np.abs(c) ** 2
         g = self._gain(y, start, n)
         level = np.convolve(e.mean(1), (0.25, 0.5, 0.25), "same") / self.s2
         lo, hi = self.p.pause_level
         g = g * (1 - (1 - self.p.pause_gain) * np.clip((hi - level) / (hi - lo), 0, 1))[:, None]
-        return c * g / self._noise(e), e, g
+        v = self._noise(e)
+        return c * g / v, v, g
+
+    def bursts(self, c: np.ndarray, rows: np.ndarray, h: np.ndarray) -> np.ndarray:
+        """[slots + 2] how strong the hiss is where it comes by itself after the voice (hiss.burst), 0 elsewhere. There the sender's
+        loudness rule doesn't hold: all that is above the static is hiss. c: cells, not weighed. The last two slots of a burst may
+        be missing."""
+        n = len(c)
+        out = np.zeros(n + 2)
+        x = np.concatenate([np.where(KNOWN[rows], c * np.conj(PN[rows]) * h, 0), np.zeros((2, N_TONES))])
+        e = np.abs(c) ** 2
+        for a in range(-int(rows[0]) % BURST_UNIT, n + 2 - BURST_UNIT + 1, BURST_UNIT):
+            # do the known cells add up in step, 8 slots by 15 tones at a time (24 of them), and is that all there is? More
+            # slots or tones would be out of step in fading
+            part = x[a:a + BURST_UNIT].reshape(4, 8, 5, 15)
+            sure = (np.sum(np.abs(part.sum((1, 3))) ** 2) / (np.sum(np.abs(part) ** 2) + 1e-30) - 1) / 23
+            level = float(e[a:a + BURST_UNIT].mean())
+            alone = 1 - self.s2 / level
+            if sure > self.p.burst_least and sure > self.p.burst_share * alone:
+                out[a:a + BURST_UNIT] = np.sqrt(max(level - self.s2, 0.0)) / (ENERGY * np.sqrt(2 / N_TONES))
+        return out
+
+    def _with_bursts(self, c, v, g, alone):
+        """The weighed cells, noise and gain again, now that it is known where the hiss is by itself."""
+        b = alone[:, None] > 0
+        if not b.any():
+            return c, v, g
+        raw = c * v / np.maximum(g, 1e-30)
+        g = np.where(b, alone[:, None], g)
+        v = np.where(b, self.s2 + self.p.burst_rough * (g * ENERGY) ** 2 * 2 / N_TONES, v)
+        return raw * g / v, v, g
 
     def _noise(self, e: np.ndarray) -> np.ndarray:
         """Each cell's noise power: the static, and the voice as the cell and the 8 round it have it. One cell
@@ -284,37 +320,73 @@ class HissReader:
                                 1.5, 256, shapes_=ACQ_SHAPES)
         return places, top / (float(np.median(off)) + 1e-30)
 
+    def find_burst(self, a: np.ndarray, n: int, df_hint: float | None = None) -> list[tuple[int, int, float, int]]:
+        """Places as acquire() gives them, and the slot they were found at, for a burst: hiss by itself, as loud as anything in
+        the clip. It is looked for where the sound is loudest over a unit, and read at one weight there."""
+        p, m = self.p, BURST_UNIT + 2
+        if n < m:
+            return []
+        level = np.convolve(self.level[:n], np.ones(m), "valid")
+        dfs = (np.arange(-p.df_max, p.df_max + 1e-9, p.df_step) if df_hint is None else df_hint + np.arange(-1, 2) * p.df_step)
+        cand = []
+        for _ in range(p.burst_looks):
+            at = int(np.argmax(level))
+            level[max(at - m // 2, 0):at + m // 2] = -1.0
+            for df in dfs:
+                for st in range(0, SLOT, p.start_step):
+                    q, r = pattern_search(thin_cells(a, df, st + at * SLOT, m), m, p.df_step / 2 + 0.5, 128, shapes_=ACQ_SHAPES)
+                    k = int(np.argmax(q))
+                    cand.append((float(q[k] / np.median(q)), st, (k - at) % PERIOD, float(df + r[k]), at))
+        cand.sort(reverse=True)
+        out: list[tuple[int, int, float, int]] = []
+        for _, st, k, df, at in cand:
+            if not any(_same_place((st, k, df), x[:3]) for x in out):
+                out.append((st, k, df, at))
+            if len(out) == p.burst_places:
+                break
+        return out
+
     def _loudest(self, n: int, m: int) -> int:
         """Where the m slots start whose known cells should stand out the most."""
         if m >= n:
             return 0
-        c, e, g = self.weighed(self._thin, self.y, 0.0, 0, n)
-        _, w = self._matched(c, e, g, np.zeros(n, int), 1.0)
+        c, v, g = self.weighed(self._thin, self.y, 0.0, 0, n)
+        _, w = self._matched(c, v, g, np.zeros(n, int), 1.0)
         total = np.concatenate([[0.0], np.cumsum(w.sum(1))])
         return int(np.argmax(total[m:] - total[:-m]))
 
     def _read_at(self, a, place, n_samples: int, n: int):
         """The clip read at one place, refined. -> (LLRs, the channel, its cells, info)."""
-        start, p0, df = place
-        start, df = self.refine(self._thin, start, p0, df, n)
+        start, p0, df = place[:3]
+        start, df = self.refine(self._thin, start, p0, df, n, *place[3:])
         if start > SLOT // 2:                      # slot 0 as close to the first sample as it gets
             start -= SLOT
             p0 = (p0 - 1) % PERIOD
         n = (n_samples - start - SYMBOL) // SLOT
         rows = (p0 + np.arange(n)) % PERIOD
-        c, e, g = self.weighed(a, self.y, df, start, n)
+        c, v, g = self.weighed(a, self.y, df, start, n)
         tau, delay, h = self._filters(c, rows)
-        L, ch = self._decode_cells(c, e, g, rows, h)
+        alone = self.bursts(c * v / np.maximum(g, 1e-30), rows, h)
+        if alone.any():
+            c, v, g = self._with_bursts(c, v, g, alone[:n])
+            tau, delay, h = self._filters(c, rows)
+        L, ch = self._decode_cells(c, v, g, rows, h)
         return L, ch, self.seen, {"start": int(start), "pattern_row": int(p0), "df": float(df), "tau": float(tau),
-                                  "delay": float(delay), "h": h, "g": g}
+                                  "delay": float(delay), "h": h, "g": g, "alone": alone[:n],
+                                  "burst": _burst(alone)}
 
-    def refine(self, a, start, p0, df, n):
-        """Slot start to fine_start_step and the tuning to a fraction of a hertz, by the band-wide sum."""
+    def refine(self, a, start, p0, df, n, at: int | None = None):
+        """Slot start to fine_start_step and the tuning to a fraction of a hertz, by the band-wide sum: the whole clip's, or a
+        burst's alone from slot at on."""
         p = self.p
         best = (-1.0, start, df)
         half = p.start_step // 2 + p.fine_start_step
         for st in start + np.arange(-half, half + 1, p.fine_start_step):
-            q, r = pattern_search(self.weighed(a, self.y, df, int(st), n)[0], p.span, 3.2, 4096, rows0=p0)
+            if at is None:
+                q, r = pattern_search(self.weighed(a, self.y, df, int(st), n)[0], p.span, 3.2, 4096, rows0=p0)
+            else:
+                q, r = pattern_search(thin_cells(a, df, int(st) + at * SLOT, BURST_UNIT + 2), p.span, 3.2, 4096,
+                                      rows0=(p0 + at) % PERIOD)
             if q[0] > best[0]:
                 best = (float(q[0]), int(st), float(df + r[0]))
         return best[1], best[2]
@@ -331,10 +403,10 @@ class HissReader:
             key=lambda item: np.sum(np.abs(np.convolve(x @ item[2], k, "same")[::max(p.phase_win // 4, 1)]) ** 2),
         )
 
-    def _matched(self, c, e, g, rows, h):
+    def _matched(self, c, v, g, rows, h):
         """Weighed cells as fading.fit() wants them, before the symbols: (a x / v, a^2 / v), turns and filters undone."""
         k = ENERGY * np.sqrt(2 / N_TONES)
-        return c * np.conj(PN[rows]) * h * k, (k * g) ** 2 / self._noise(e)
+        return c * np.conj(PN[rows]) * h * k, (k * g) ** 2 / v
 
     def _soft_bits(self, m, w, known, ch: Channel) -> np.ndarray:
         z = (2 ** 1.5 * m * np.conj(ch.gain) / (1 + w * ch.unsure))[~known].reshape(len(m), -1)     # data tones, lowest first
@@ -343,11 +415,11 @@ class HissReader:
             out[np.abs(out) < self.p.erase_nats] = 0.0
         return out
 
-    def _decode_cells(self, c: np.ndarray, e: np.ndarray, g: np.ndarray, rows: np.ndarray, h: np.ndarray):
+    def _decode_cells(self, c: np.ndarray, v: np.ndarray, g: np.ndarray, rows: np.ndarray, h: np.ndarray):
         """-> (LLRs, the channel)."""
-        self.seen = (c, e, g, rows, h)
+        self.seen = (c, v, g, rows, h)
         known = KNOWN[rows]
-        m, w = self._matched(c, e, g, rows, h)
+        m, w = self._matched(c, v, g, rows, h)
         ch = fit(np.where(known, m, 0), np.where(known, w, 0))
         return self._soft_bits(m, w, known, ch), ch
 
@@ -355,12 +427,12 @@ class HissReader:
         """Read the same cells again with the data as further known cells, up to five times as many. bits [slots, 120]:
         what each bit is expected to be, from -1 to 1 (0: no idea), by anything but the cell itself: a decoded block, or the
         other places the same coded bit was sent in. -> LLRs in nats, like read()."""
-        c, e, g, rows, h = self.seen
+        c, v, g, rows, h = self.seen
         known = KNOWN[rows]
         sym = np.ones(known.shape, complex)
         b = np.asarray(bits, float).reshape(-1, 2)
         sym[~known] = (b[:, 0] + 1j * b[:, 1]) / np.sqrt(2)
-        m, w = self._matched(c, e, g, rows, h)
+        m, w = self._matched(c, v, g, rows, h)
         ms, ws = m * np.conj(sym), w * np.abs(sym) ** 2
         return self._soft_bits(m, w, known, fit(ms, ws).without_own(ms, ws))
 
@@ -381,8 +453,12 @@ class HissReader:
         self.s2 = 4 * sigma ** 2 * ENERGY + 1e-20
         self.y, self._gains = y, {}
         self._thin = b = thin(a)
+        self.level = lev
         places, peak = self.acquire(b, n, df_hint)
-        ways = [self._read_at(a, x, len(y), n) for x in places[:1 if peak >= p.clear_peak else p.doubtful]]
+        places = places[:1 if peak >= p.clear_peak else p.doubtful]
+        if peak < p.clear_peak:
+            places = self.find_burst(b, n, df_hint) + places
+        ways = [self._read_at(a, x, len(y), n) for x in places]
         L, ch, self.seen, where = max(ways, key=lambda way: way[1].evidence)
         self.info = dict(where, acq_peak=float(peak), sigma=sigma, **_about(ch))
         return L, self.info["start"], self.info
@@ -403,12 +479,22 @@ class HissReader:
         self.y, self._gains = y, {}
         a = analytic(y)
         c_raw = cells(a, df, start, n)
-        e = np.abs(c_raw) ** 2
-        c = c_raw * g / self._noise(e)
+        v = self._noise(np.abs(c_raw) ** 2)
+        c, v, _ = self._with_bursts(c_raw * g / v, v, g, np.asarray(lock_info.get("alone", np.zeros(n)), float))
         rows = (p0 + np.arange(n)) % PERIOD
-        L, ch = self._decode_cells(c, e, g, rows, h)
+        L, ch = self._decode_cells(c, v, g, rows, h)
         self.info = dict(lock_info, **_about(ch))
         return L, start, self.info
+
+
+def _burst(alone: np.ndarray) -> tuple[int | None, int]:
+    """The strongest run of units with hiss by itself: (the slot it is over at, its units), or (None, 0)."""
+    on = np.concatenate([[0], alone > 0, [0]]).astype(int)
+    runs = list(zip(np.flatnonzero(np.diff(on) == 1), np.flatnonzero(np.diff(on) == -1)))
+    if not runs:
+        return None, 0
+    a, b = max(runs, key=lambda r: float(np.sum(alone[r[0]:r[1]] ** 2)))
+    return int(b), int(b - a) // BURST_UNIT
 
 
 def _same_place(x: tuple[int, int, float], y: tuple[int, int, float]) -> bool:

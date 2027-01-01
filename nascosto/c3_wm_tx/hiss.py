@@ -78,6 +78,31 @@ def pause_gain(level_db: np.ndarray) -> np.ndarray:
     return 10 ** (-PAUSE_DB / 20) * np.clip(1 - (level_db - PAUSE_AT) / PAUSE_FADE, 0, 1)
 
 
+BURST_UNIT = 32                   # slots: a burst lasts a whole number of these and starts on a multiple of them
+BURST_CREST = 1.5                 # a burst's envelope is held under this many times its rms
+
+
+def burst(bits: np.ndarray, first: int) -> np.ndarray:
+    """Slots first, first + 1, ... with these bits [slots, BITS] as hiss by itself, all tones alike, with an envelope that never
+    passes 1. Sample 0 is where slot `first` starts; it dies away over a slot and a half after the last one."""
+    n = len(bits)
+    x = np.zeros((n + 1) * SLOT + RAMP, complex)
+    at = START[:, None] + np.arange(SYMBOL)[None, :]
+    tone = np.exp(2j * np.pi * (TONES[:, None] * at % SLOT) / SLOT) * WINDOW
+    for k in range(n):
+        np.add.at(x, k * SLOT + at, symbols(first + k, bits[k])[:, None] * tone)
+    if not n:
+        return x.real
+    # round off the peaks a few times over, keeping the band: the power is what counts at the far end
+    f = np.fft.fftfreq(2 * len(x), 1 / SR)
+    band = (f > _f[0] - 40) & (f < _f[-1] + 40)
+    top = BURST_CREST * np.sqrt(np.mean(np.abs(x) ** 2))
+    for _ in range(8):
+        x = x * np.minimum(1, top / np.maximum(np.abs(x), 1e-12))
+        x = np.fft.ifft(np.fft.fft(x, len(f)) * band)[:len(x)]
+    return x.real / np.abs(x).max()
+
+
 def _hann(ms: int) -> np.ndarray:
     w = np.hanning(ms + 2)[1:-1]
     return w / w.sum()

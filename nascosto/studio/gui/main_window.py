@@ -555,6 +555,16 @@ class MainWindow(QMainWindow):
         self.prep_box.setToolTip("Evens out loud and quiet speech, so the transmitter's peaks carry more of the voice "
                                  "and of the hidden message. The recognizer still hears the recording as it is.")
         self.prep_box.toggled.connect(self._codec_changed)
+        self.burst_box = QComboBox()
+        for label, n in (
+            ("none", 0),
+            ("1 second for each packet", 1),
+            ("2 seconds for each packet", 2),
+        ):
+            self.burst_box.addItem(label, n)
+        self.burst_box.setToolTip("For very weak signals: after the voice, the message once more as a short rush of noise at full "
+                                  "power. Anyone listening hears it. Decode finds it by itself.")
+        self.burst_box.currentIndexChanged.connect(self._codec_changed)
         self.neural_box = QCheckBox("Decode with the neural voice, once it's here")
         self.neural_box.setToolTip("Off, or before 'Get the voice' beside step 4a: C6's own synthesizer.")
         self.neural_box.toggled.connect(self._codec_changed)
@@ -566,6 +576,7 @@ class MainWindow(QMainWindow):
         f.addRow("Phonemes from", self.phon_box)
         f.addRow("C1 model", mrow)
         f.addRow(self.prep_box)
+        f.addRow("Burst after the voice", self.burst_box)
         f.addRow(self.neural_box)
         f.addRow(self.synth_box)
         f.addRow(self.codec_label)
@@ -626,6 +637,7 @@ class MainWindow(QMainWindow):
         self.text_edit.setText(" ".join(s.codec.text.split()))
         self.model_dir.setText(s.codec.c1_model_dir)
         self.prep_box.setChecked(s.codec.prep)
+        _select(self.burst_box, s.codec.burst_s)
         self.neural_box.setChecked(s.codec.neural)
         self.synth_box.setChecked(s.codec.synth)
         self.snr.setValue(s.channel.snr_db)
@@ -766,6 +778,7 @@ class MainWindow(QMainWindow):
         c.phonemes = self.phon_box.currentData()
         c.c1_model_dir = self.model_dir.text().strip()
         c.prep = self.prep_box.isChecked()
+        c.burst_s = self.burst_box.currentData()
         c.neural = self.neural_box.isChecked()
         c.synth = self.synth_box.isChecked()
         self._save()

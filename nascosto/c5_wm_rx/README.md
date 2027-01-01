@@ -236,6 +236,14 @@ this one finds both, and which of the pattern's 64 rows comes first, from the au
 7. **Again, with the data** (`reread_hiss`). Once C2 has a likely place for a message, the other places that repeat a coded bit say
    what each cell probably held, before anything is decoded. That makes most cells known ones, a little, and the channel is fitted again.
 
+**A burst** after the voice (`pipeline/README.md`) changes three of the steps:
+
+- **Finding it** (`find_burst`). When step 3 has no clear winner, the two loudest seconds of the take are searched by themselves, every cell weighed alike, and the best
+  3 places join the comparison in step 5.
+- **Knowing it** (`bursts`). In each unit of 32 slots: do the known cells add up in step, and is that all there is above the static? Then the hiss is by itself there, its
+  loudness is read off the level, and no voice is counted as noise. `last_hiss["burst"]` says where it ends and how many units it has.
+- **Reading it.** C2 then knows where the packets are, and tries every packet size there.
+
 What steps 2, 6 and 7 are worth: bits of information a take, 64 takes in mild fading, told where the slots are. Each line adds to the one before.
 
 | | 0 dB | 3 dB |
