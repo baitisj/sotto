@@ -2,10 +2,21 @@
 (HissFec). See README.md in this folder. SPDX-License-Identifier: MIT"""
 from .framing import FecConfig
 from .hiss_fec import DEFAULT_ADAPTIVE_SPANS, HissConfig, HissDecoder, HissFec, plan_spans, slot_weights
-from .interleave import Found, Group, InterleaveConfig, InterleavedFec, cut, group_spans
+from .interleave import (
+    BURST_EACH,
+    Found,
+    Group,
+    InterleaveConfig,
+    InterleavedFec,
+    burst_config,
+    cut,
+    group_spans,
+    plan_burst,
+)
 from .transport import PayloadTooLong, SlotFec, StreamDecoder
 
 __all__ = [
+    "BURST_EACH",
     "DEFAULT_ADAPTIVE_SPANS",
     "FecConfig",
     "Found",
@@ -18,8 +29,10 @@ __all__ = [
     "PayloadTooLong",
     "SlotFec",
     "StreamDecoder",
+    "burst_config",
     "cut",
     "group_spans",
+    "plan_burst",
     "plan_spans",
     "slot_weights",
 ]

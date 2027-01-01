@@ -151,6 +151,17 @@ class InterleaveConfig:
         return n
 
 
+BURST_EACH = (              # how many units of a burst one block may have
+    1,
+    2,
+)
+BURST_CODED_BITS = 2048     # a short burst holds each coded bit of a longer code only once, and then nothing tells the block's size
+
+
+def burst_config(cfg: InterleaveConfig) -> InterleaveConfig:
+    return replace(cfg, coded_bits=min(cfg.coded_bits, BURST_CODED_BITS))
+
+
 @dataclass(frozen=True)
 class Group:
     """One interleaved group of n_blocks packets spanning [start_slot, start_slot + span)."""
@@ -327,6 +338,20 @@ def plan(weights: np.ndarray, n_blocks: int, cfg: InterleaveConfig = InterleaveC
     return out[::-1]
 
 
+def plan_burst(end: int, n_blocks: int, each: int, cfg: InterleaveConfig = InterleaveConfig()) -> list[Group]:
+    """Groups for a clip whose last slots, n_blocks * each of them up to `end`, are a burst: as many blocks as may share a
+    group do, the burst is divided among the groups, and the first group reaches back into the voice as far as a span can, or
+    past the clip's start: then its first slots just aren't sent."""
+    top = max(cfg.group_sizes)
+    sizes = [min(top, n_blocks - k) for k in range(0, n_blocks, top)]
+    at, out = end - n_blocks * each, []
+    for i, g in enumerate(sizes):
+        span = g * each if i else max(cfg.spans)
+        out.append(Group(at + g * each - span, span, g))
+        at += g * each
+    return out
+
+
 def encode(packets: Sequence[bytes], groups: Sequence[Group], n_slots: int,
            cfg: InterleaveConfig = InterleaveConfig(), whole: bool = True) -> np.ndarray:
     """Encode packets into a [n_slots, 168] bit matrix; slots outside every group are 0. whole: these are all the
@@ -395,13 +420,21 @@ def _soft(llr: np.ndarray, a: int, s: int, g: int, size: int, n: int, power: int
 Place = tuple[int, int, int, int]       # start slot, span, blocks, block size
 
 
-def places(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig) -> list[tuple[float, Place]]:
-    """Where a group may be, by how well the places that repeat a coded bit agree: (coherence, place), the likeliest first."""
+def places(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig,
+           only: Sequence[Group] | None = None) -> list[tuple[float, Place]]:
+    """Where a group may be, by how well the places that repeat a coded bit agree: (coherence, place), the likeliest first.
+    only: the groups to look at, when something else gave them away."""
     n = len(llr)
     blind = pattern_row is None
     cands: list[tuple[float, Place]] = []
-    for s, g in _pairs(n, cfg):
-        for a in range(0 if blind else (-int(pattern_row)) % STEP, n - s + 1, 1 if blind else STEP):
+    todo: dict[tuple[int, int], Sequence[int]]
+    if only is not None:
+        only = [p for p in only if 0 <= p.start_slot <= n - p.span]
+        todo = {(p.span, p.n_blocks): [q.start_slot for q in only if (q.span, q.n_blocks) == (p.span, p.n_blocks)] for p in only}
+    else:
+        todo = {(s, g): range(0 if blind else (-int(pattern_row)) % STEP, n - s + 1, 1 if blind else STEP) for s, g in _pairs(n, cfg)}
+    for (s, g), starts in todo.items():
+        for a in starts:
             spread = {}                     # by code length: what the coherence comes to by chance, and how far it strays
             for size in cfg.block_sizes:
                 c, bits = (a, s, g, size), cfg.coded(size)
@@ -417,13 +450,14 @@ def places(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig) -> l
     return cands
 
 
-def by_repeats(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig = InterleaveConfig()) -> np.ndarray:
+def by_repeats(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig = InterleaveConfig(),
+               only: Sequence[Group] | None = None) -> np.ndarray:
     """[slots, 168], -1 to 1: what each bit is expected to be by the other places that hold the same coded bit, in the
     likeliest groups. No block has to be decoded for it."""
     llr = np.asarray(llr, float)
     out = np.zeros(llr.shape)
     taken = np.zeros(len(llr), bool)
-    for z, (a, s, g, size) in places(llr, pattern_row, cfg):
+    for z, (a, s, g, size) in places(llr, pattern_row, cfg, only):
         if z < cfg.medium_coherence_z:
             break
         if taken[a:a + s].any():
@@ -518,15 +552,17 @@ def _decode_two_layer(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveC
     return found
 
 
-def decode(llr: np.ndarray, pattern_row: int | None,
-           cfg: InterleaveConfig = InterleaveConfig()) -> list[Found]:
+def decode(llr: np.ndarray, pattern_row: int | None, cfg: InterleaveConfig = InterleaveConfig(),
+           only: Sequence[Group] | None = None) -> list[Found]:
     if cfg.unequal_two_layer:
         return _decode_two_layer(llr, pattern_row, cfg)
     """Decode interleaved groups from [slots, 168] LLRs in nats (positive favours 1).
 
     When pattern_row is given (from C5's hiss lock), candidate group starts align to the
     sender's mod-32 slot grid. When pattern_row is None (Mode H alone), every slot is searched
-    and the stricter blind_first_threshold is enforced."""
+    and the stricter blind_first_threshold is enforced.
+
+    only: the groups the blocks can be in, as a burst gives them away. Every block size is tried there."""
     llr = np.asarray(llr, float)
     n = len(llr)
     if n < STEP or not np.any(llr):
@@ -537,6 +573,8 @@ def decode(llr: np.ndarray, pattern_row: int | None,
 
     trials = cfg.blind_trials_per_12s if blind else cfg.max_trials_per_12s
     left = max(trials, round(trials * n / 375))
+    if only is not None:
+        left = len(cfg.block_sizes) * sum(p.n_blocks for p in only)
     covered = np.zeros(n, bool)
     found: list[Found] = []
     later: list[tuple[Place, dict[int, Tried]]] = []
@@ -577,7 +615,7 @@ def decode(llr: np.ndarray, pattern_row: int | None,
         if len(tried) < g:
             later.append((c, tried))
 
-    for z, c in places(llr, pattern_row, cfg):
+    for z, c in places(llr, pattern_row, cfg, only):
         probe(c, {}, c[2] if z >= cfg.strong_coherence_z else 2 if z >= cfg.medium_coherence_z else 1)
     again, later = later, []
     for c, tried in again:
@@ -618,9 +656,26 @@ class InterleavedFec:
     """High-level TX/RX wrapper pairing InterleaveConfig with C3/C5 contract slots."""
 
     def __init__(self, cfg: InterleaveConfig | None = None):
-        self.cfg = cfg or InterleaveConfig()
+        self.cfg = self.plain = cfg or InterleaveConfig()
         self.last_whole = False         # what decode_hiss found last was one whole message
         self.last_found: list[Found] = []
+        self.room = (0, 0)              # slots to allow for before the first one heard and after the last
+        self.only: list[Group] | None = None        # where the blocks must be, in slots heard; None: anywhere
+
+    def burst(self, end: int | None, units: int = 0) -> None:
+        """What decode_hiss() is about to get has a burst of this many units, over at slot `end`; None: it has none."""
+        cfg = self.plain
+        self.cfg, self.only, self.room = cfg, None, (0, 0)
+        if end is None:
+            return
+        self.cfg = burst_config(cfg)
+        self.room = (max(cfg.spans), STEP)          # the end is easily cut short
+        ways = []
+        for each in BURST_EACH:
+            lost = -units % each                    # units too few for whole blocks: a fade hid some, before or after
+            for late in range(lost + 1):
+                ways.append(plan_burst(end + self.room[0] + late * STEP, (units + lost) // each, each * STEP, cfg))
+        self.only = list(dict.fromkeys(p for way in ways for p in way))
 
     def plan(self, weights: np.ndarray, n_blocks: int) -> list[Group]:
         return plan(weights, n_blocks, self.cfg)
@@ -638,7 +693,9 @@ class InterleavedFec:
         n_sent = min(len(packets), sum(g.n_blocks for g in gr))
         if n_sent == 0:
             return [], [WmSlotTx(j, bool(v), 0) for j, v in enumerate(voiced_mask)], []
-        grid = encode(packets[:n_sent], gr, n_slots, self.cfg, whole=n_sent == len(packets))
+        before = max(0, -min(g.start_slot for g in gr))         # a burst's first group may start before the clip does
+        grid = encode(packets[:n_sent], [replace(g, start_slot=g.start_slot + before) for g in gr], n_slots + before, self.cfg,
+                      whole=n_sent == len(packets))[before:]
         used_end = max(g.start_slot + g.span for g in gr)
         hiss = [
             HissSlotTx(j, tuple(b))
@@ -663,7 +720,7 @@ class InterleavedFec:
         if grid is None:
             return []
         llr, base = grid
-        return self._blocks(decode(llr, None if pattern_row is None else int(pattern_row) + base, self.cfg), base)
+        return self._blocks(decode(llr, None if pattern_row is None else int(pattern_row) + base, self.cfg, self.only), base)
 
     def sent_bits(self, n_slots: int) -> np.ndarray:
         """[n_slots, 168]: the bits of the blocks decode_hiss() found last, as -1 and 1, and 0 where it found none."""
@@ -683,15 +740,16 @@ class InterleavedFec:
         voiced: Sequence[WmSlotRx] = (),
         pattern_row: int | None = None,
     ) -> np.ndarray:
-        """[slots, 168], -1 to 1: what each slot of the grid was sent as, for C5 to follow the channel by. Sure in the blocks found last;
-        elsewhere what the repeats of each coded bit say."""
+        """[slots, 168] from the first slot heard, -1 to 1: what each slot of the grid was sent as, for C5 to follow the channel by.
+        Sure in the blocks found last; elsewhere what the repeats of each coded bit say."""
         grid = self._grid(slots, voiced)
         if grid is None:
             return np.zeros((0, COLS))
         llr, base = grid
         sent = self.sent_bits(len(llr))
         free = np.where((sent != 0).any(1)[:, None], 0.0, llr)
-        return np.where(sent != 0, sent, by_repeats(free, None if pattern_row is None else int(pattern_row) + base, self.cfg))
+        out = np.where(sent != 0, sent, by_repeats(free, None if pattern_row is None else int(pattern_row) + base, self.cfg, self.only))
+        return out[self.room[0]:len(out) - self.room[1]]
 
     def decode_again(
         self,
@@ -722,7 +780,7 @@ class InterleavedFec:
         for a, b, _ in groups:
             free[a:b] = 0.0
         if np.any(free):
-            for f in decode(free, None if pattern_row is None else int(pattern_row) + base, cfg):
+            for f in decode(free, None if pattern_row is None else int(pattern_row) + base, cfg, self.only):
                 if all(f.end_slot <= a or b <= f.start_slot for a, b, _ in groups):
                     kept.append(f)
         return self._blocks(sorted(kept, key=lambda f: (f.start_slot, f.order_in_group)), base)
@@ -734,8 +792,8 @@ class InterleavedFec:
         numbers = [s.slot_idx for s in slots] + [s.slot_idx for s in voiced]
         if not numbers:
             return None
-        base = min(numbers)
-        n = max(numbers) - base + 1
+        base = min(numbers) - self.room[0]
+        n = max(numbers) + self.room[1] - base + 1
         llr = np.zeros((n, COLS), np.float32)
         if slots:
             idx = [s.slot_idx - base for s in slots]

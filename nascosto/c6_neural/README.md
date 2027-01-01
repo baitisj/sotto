@@ -40,6 +40,8 @@ Eight test clips, one set of noise, the messages delivered whole, from the real 
 - C6's own voice says the words clearly, but in its own way at every level. This one gets closer to the talker as the signal gets better, so it
   also beats plain SSB at 6 and 9 dB, and the receiver no longer goes back to plain SSB there.
 - At -3 dB it gets no more words right than C6's own voice. Below that, C6's own voice is ahead (`pipeline/README.md`).
+- **Under about -5 dB it no longer listens to the audio** (`level_db`), which garbled the words: 47% wrong at -15 dB, now 8%. It then speaks from the message alone, at a
+  usual pace, in a voice of its own. Messages get that far only with a burst (`pipeline/README.md`).
 - DNSMOS, a model of how good speech sounds to people, at 0 dB: 3.1. C6's own voice 3.0, plain SSB 1.4, the clean recordings 3.3. **One listener's ear
   counts for more, and hasn't been asked yet.**
 - It needs the message. Without one it mumbles (84 to 99% word errors), so the listener then hears the audio as received.

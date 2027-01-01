@@ -108,7 +108,8 @@ class PipelineCodec:
     name = "pipeline"
 
     def __init__(self, phonemes: str = "text", text: str = "", c1_model_dir: str = "",
-                 carriers: str = "both", prep: bool = True, voice_dir: str | None = None):
+                 carriers: str = "both", prep: bool = True, voice_dir: str | None = None,
+                 burst_s: int = 0):
         if not pipeline_available():
             raise CodecError("nascosto.pipeline has no transmit/receive yet")
         if phonemes not in ("text", "c1"):
@@ -117,7 +118,9 @@ class PipelineCodec:
         self.p = pipeline
         self.phonemes, self.text, self.c1_model_dir = phonemes, text, c1_model_dir
         cfg_cls = getattr(pipeline, "PipelineConfig", None)
-        kw = {} if prep else {"prep": None}
+        kw: dict[str, Any] = {} if prep else {"prep": None}
+        if burst_s:
+            kw["burst_s"] = burst_s
         self.cfg = cfg_cls(carriers=carriers, **kw) if cfg_cls is not None else None
         self.words_codec = self.cfg.codec() if self.cfg is not None else None
         self._frontend = None
@@ -432,7 +435,7 @@ def make_codec(cs) -> Any:
     if kind == "auto":
         kind = "pipeline" if pipeline_available() and cs.phonemes != "pattern" else "standin"
     if kind == "pipeline":
-        return PipelineCodec(cs.phonemes, cs.text, cs.c1_model_dir, prep=cs.prep,
+        return PipelineCodec(cs.phonemes, cs.text, cs.c1_model_dir, prep=cs.prep, burst_s=cs.burst_s,
                              voice_dir=V.voice_dir() if cs.neural and V.ready() else None)
     if kind == "standin":
         return StandInCodec(cs.phonemes, cs.text, cs.c1_model_dir, cs.synth)

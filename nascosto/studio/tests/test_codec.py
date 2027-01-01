@@ -97,6 +97,11 @@ def test_compression_can_be_switched_off():
     assert K.make_codec(CodecSettings(kind="auto", text="hello", prep=False)).cfg.prep is None
 
 
+def test_burst_is_off_until_asked_for():
+    assert K.make_codec(CodecSettings(kind="auto", text="hello")).cfg.burst_s == 0
+    assert K.make_codec(CodecSettings(kind="auto", text="hello", burst_s=1)).cfg.burst_s == 1
+
+
 def test_neural_voice_speaks_once_it_is_here(fake_pipeline, monkeypatch):
     from nascosto import c6_neural
     from nascosto.studio import voice as V

@@ -28,13 +28,16 @@ from nascosto.c2_fec import (
     HissFec,
     InterleaveConfig,
     InterleavedFec,
+    BURST_EACH,
+    burst_config,
     cut,
     group_spans,
+    plan_burst,
     plan_spans,
     slot_weights,
 )
 from nascosto.c3_wm_tx import PitchPhaseEmbedder, TrebleLift
-from nascosto.c3_wm_tx.hiss import PERIOD
+from nascosto.c3_wm_tx.hiss import BURST_UNIT, PERIOD, burst
 from nascosto.c5_wm_rx import WmReceiver
 from nascosto.c5_wm_rx.hissrx import has_hiss_lock
 from nascosto.c6_neural import NeuralVoice
@@ -55,8 +58,9 @@ from nascosto.contracts import (
     WmSlotTx,
 )
 
-from .voice_prep import PrepConfig, finish_gain, prepare
+from .voice_prep import PrepConfig, envelope, finish_gain, prepare
 
+SLOT = WM_SLOT_SAMPLES_16K
 CARRIERS = (
     "both",      # Mode H and the hiss: for weak signals
     "modeh",     # Mode H alone: sounds clean, carries little
@@ -124,11 +128,17 @@ class PipelineConfig:
     #                                         low). One choice for the whole message: a switch inside it costs words.
     prep: PrepConfig | None = PrepConfig()  # compress and level the voice before marking (voice_prep.py)
     one_stream: bool = True         # the packets are pieces of one stream: fewer bits, no use one by one
+    burst_s: int = 0                # after the voice, hiss by itself at full power, about this many seconds for each packet: for
+    #                                 very weak signals
     two_layer: bool = False         # split into 2 standalone layers (2/3 energy on Layer 1, 1/3 on Layer 2)
 
     def __post_init__(self):
         if self.carriers not in CARRIERS:
             raise ValueError(f"carriers must be one of {CARRIERS}: {self.carriers!r}")
+        if self.burst_s not in (0, *BURST_EACH):
+            raise ValueError(f"burst_s must be 0 or one of {BURST_EACH}: {self.burst_s!r}")
+        if self.burst_s and (self.two_layer or not self.one_stream or self.carriers != "both"):
+            raise ValueError("burst_s needs one_stream, without two_layer, and carriers both")
         if self.one_stream and not self.two_layer and not (self.whole_only and self.interleaved):
             raise ValueError("one_stream needs whole_only and interleaved: a piece of a stream says nothing by itself")
 
@@ -234,18 +244,31 @@ class Transmitter:
                 raise ValueError("no frontend: give events or packets")
             events = self.frontend.extract(pcm.astype(np.float32), SAMPLE_RATE_HZ)
         events = list(events or [])
-        packets = cfg.packets(events, lm=self.lm) if packets is None else list(packets)
+        # with a burst, slot 0 starts up to a second before the voice, so the burst can start on a whole unit right after it
+        early = -len(pcm) // SLOT % BURST_UNIT if cfg.burst_s else 0
+        if packets is None:
+            late = early * SLOT * 1000 // SAMPLE_RATE_HZ
+            packets = cfg.packets([replace(e, start_ms=e.start_ms + late) for e in events], lm=self.lm)
+        packets = list(packets)
 
         lifted = TrebleLift().push(pcm)
         if cfg.prep is not None:
             lifted = prepare(lifted, cfg.prep)
         c3 = PitchPhaseEmbedder()
-        n_slots = len(pcm) // WM_SLOT_SAMPLES_16K
+        if cfg.burst_s:
+            lifted = np.concatenate([np.zeros(early * SLOT), lifted, np.zeros(-len(lifted) % SLOT)])
+        n_slots = len(lifted) // SLOT
         mask = c3.voiced_mask(lifted)[:n_slots]
         weights = slot_weights(lifted, mask)
+        if cfg.burst_s:
+            mask = mask + [False] * (cfg.burst_s * BURST_UNIT * len(packets))
         if cfg.interleaved:
             fec = cfg.interleaved_fec()
-            hiss, modeh, groups = fec.encode_both(packets, mask, weights)
+            groups = None
+            if cfg.burst_s and packets:
+                groups = plan_burst(len(mask), len(packets), cfg.burst_s * BURST_UNIT, fec.cfg)
+                fec = InterleavedFec(burst_config(fec.cfg))
+            hiss, modeh, groups = fec.encode_both(packets, mask, weights, groups)
             n_sent = sum(g.n_blocks for g in groups)
             used = group_spans(groups)
         else:
@@ -255,7 +278,11 @@ class Transmitter:
             hiss, modeh, used = fec.encode_both_adaptive(b"".join(packets[:n_sent]), mask, weights)
         if cfg.carriers == "modeh":
             hiss = []
-        out = c3.embed(lifted, modeh, hiss=hiss)
+        out = c3.embed(lifted, modeh[:n_slots], hiss=hiss[:n_slots])
+        if cfg.burst_s:
+            tail = burst(np.array([s.bits for s in hiss[n_slots:]]), n_slots) * float(envelope(out).max())
+            out = np.concatenate([out, tail])[early * SLOT:]
+            lifted = np.concatenate([lifted, np.zeros(len(tail))])[early * SLOT:]
         if cfg.prep is not None:
             k = finish_gain(out, cfg.prep)
             out, lifted = out * k, lifted * k
@@ -280,6 +307,15 @@ def runs_from_blocks(blocks: Sequence[DecodedBlock]) -> list[Run]:
         out[-1].packets.append(bytes(b.payload))
         end = b.end_slot
     return out
+
+
+def _burst_at(info: dict, n: int) -> tuple[int, int] | None:
+    """The burst's samples in audio of n samples. It fades in and out over about a slot."""
+    end, units = info["burst"]
+    if end is None:
+        return None
+    a = info["start"] + (end - units * BURST_UNIT) * SLOT
+    return min(max(a, 0), n), min(info["start"] + (end + 2) * SLOT, n)
 
 
 EDGE = 100              # cue frames: silence up to 1 s long at either end belongs to the run next to it
@@ -331,6 +367,7 @@ class Heard:
     df_hz: float
     shift_ms: int = 0                   # where the sender's slot 0 is in pcm
     whole: bool = False                 # blocks are a whole message, from its first packet to its last
+    burst: tuple[int, int] | None = None    # the samples of pcm that hold the sender's burst
 
 
 @dataclass
@@ -363,6 +400,8 @@ class Receiver:
             hiss, modeh, cues = c5.demodulate_both(pcm)
             if has_hiss_lock(c5.last_hiss):
                 row = c5.last_hiss["pattern_row"]
+                if self.cfg.interleaved:
+                    self.fec.burst(*c5.last_hiss["burst"])
                 blocks = self.fec.decode_hiss(hiss, modeh, row)
                 if self.cfg.interleaved:
                     for _ in range(self.cfg.rereads):
@@ -377,7 +416,7 @@ class Receiver:
                         if len(blocks) == n:
                             break
                 return Heard(pcm, cues, blocks, modeh, hiss, True, float(c5.last_hiss["df"]),
-                             self._shift(c5.last_hiss), getattr(self.fec, "last_whole", False))
+                             self._shift(c5.last_hiss), getattr(self.fec, "last_whole", False), _burst_at(c5.last_hiss, len(pcm)))
             return Heard(pcm, cues, [], modeh, hiss, False, float(c5.last["df"]))
         modeh, cues = c5.demodulate(pcm, bits_per_slot=WM_MAX_BITS)
         blocks = self.fec.decode_slots(modeh)
@@ -385,19 +424,30 @@ class Receiver:
 
     def _shift(self, info: dict) -> int:
         """ms from the start of the audio to the sender's slot 0: of the places the hiss's pattern allows, the
-        one nearest starts_at_s."""
+        one nearest starts_at_s. With a burst slot 0 is up to a second before the voice, and so the nearest to half a second
+        before starts_at_s."""
         first = info["start"] - info["pattern_row"] * WM_SLOT_SAMPLES_16K
         turn = PERIOD * WM_SLOT_SAMPLES_16K
-        first += round((self.starts_at_s * SAMPLE_RATE_HZ - first) / turn) * turn
+        near = self.starts_at_s * SAMPLE_RATE_HZ - (BURST_UNIT * SLOT // 2 if info["burst"][0] is not None else 0)
+        first += round((near - first) / turn) * turn
         return round(first * 1000 / SAMPLE_RATE_HZ)
 
     def speak(self, heard: Heard, runs: Sequence[Run] | None = None,
               events: Sequence[PhonemeEvent] | None = None, synth: bool = False) -> Received:
-        """runs, or events that are already timed, stand in for what C2 decoded: how the bench tells one part's
+        """The voice ends where a burst begins, and nobody has to listen to that: it comes out silent.
+
+        runs, or events that are already timed, stand in for what C2 decoded: how the bench tells one part's
         losses from another's.
         Without them, and with whole_only, a message with a piece missing leaves the audio as it was heard. So does a
         strong signal, but then the events are there to show, and synth asks for the voice to be made anyway. The neural
         voice speaks at any level: it is clearer than the received audio even at 9 dB."""
+        if heard.burst is not None:
+            a, b = heard.burst
+            got = self.speak(replace(heard, pcm=heard.pcm[:a], cues=[c for c in heard.cues if c.frame_idx < A.n_frames(a)], burst=None),
+                             runs, events, synth)
+            rest = np.concatenate([np.zeros(b - a), np.asarray(heard.pcm[b:])]).astype(np.float32)
+            return replace(got, pcm=np.concatenate([got.pcm, rest]), heard=heard,
+                           synth=None if got.synth is None else np.concatenate([got.synth, np.zeros(len(rest), np.float32)]))
         whole_only = self.cfg.whole_only and self.cfg.interleaved and not self.cfg.two_layer
         if events is None and runs is None and whole_only and not heard.whole:
             return Received(np.asarray(heard.pcm, np.float32), [], heard, False)
@@ -422,7 +472,7 @@ class Receiver:
     def _voice(self, c6: C6Config, events: Sequence[PhonemeEvent], heard: Heard) -> tuple[np.ndarray, np.ndarray]:
         """What the voice makes of it, and its synthesizer's part by itself."""
         if self.voice is not None and events:
-            pcm = self.voice.speak(heard.pcm, events, heard.df_hz)
+            pcm = self.voice.speak(heard.pcm, events, heard.df_hz, self._level(heard, events))
             return pcm, pcm
         s = HybridSynth(c6)
         pcm = s.reconstruct(events, heard.cues, heard.pcm)

@@ -44,6 +44,11 @@ as 0 dB (`hiss.py`):
 
 After 2 s without speech the mean level sinks by 3 dB a second, so a long silence goes quiet.
 
+**A burst.** For very weak signals the sender may go on after the voice with the hiss alone: whole units of 32 slots, starting where `j mod 32 = 0`, all tones alike,
+at the full power the voice's peaks had, with the envelope's own peaks rounded off at 1.5 times its rms (`hiss.burst`). Tones, symbols, pattern and data are as above. What
+is in it: `c2_fec/interleave.py`, `plan_burst`. Each packet has one or two units; up to four packets share a group; the first group reaches 448 slots back from its end, and its slots before
+the clip's start aren't sent. The code is 2048 bits long instead of 4096.
+
 ## Reading it
 
 1. Take off a trial tuning error and correlate every symbol with its tone. Undo `TURNS`.

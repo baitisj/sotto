@@ -17,7 +17,7 @@ from .link import PipelineConfig, Receiver, Transmitter, runs_from_blocks
 
 @dataclass
 class Marked:
-    marked: np.ndarray              # float32, 16 kHz, as long as the voice
+    marked: np.ndarray              # float32, 16 kHz, as long as the voice, and the burst if there is one
     payload: bytes                  # what went out
     events: list[PhonemeEvent]      # what the recognizer heard
     info: dict[str, Any] = field(default_factory=dict)

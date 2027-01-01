@@ -307,6 +307,14 @@ def test_compression_switch(win):
     assert win.session.settings.codec.prep is True
 
 
+def test_burst_choice(win):
+    assert win.burst_box.currentData() == 0
+    win.burst_box.setCurrentIndex(2)
+    assert win.session.settings.codec.burst_s == 2
+    win.burst_box.setCurrentIndex(0)
+    assert win.session.settings.codec.burst_s == 0
+
+
 def test_get_the_voice(app, win, monkeypatch):
     from nascosto.studio import voice as V
     assert win.voice_btn.isVisibleTo(win) and win.voice_btn.text() == "Get the voice"
