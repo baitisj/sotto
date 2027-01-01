@@ -40,8 +40,15 @@ Eight test clips, one set of noise, the messages delivered whole, from the real 
 - C6's own voice says the words clearly, but in its own way at every level. This one gets closer to the talker as the signal gets better, so it
   also beats plain SSB at 6 and 9 dB, and the receiver no longer goes back to plain SSB there.
 - At -3 dB it gets no more words right than C6's own voice. Below that, C6's own voice is ahead (`pipeline/README.md`).
-- **Under about -5 dB it no longer listens to the audio** (`level_db`), which garbled the words: 47% wrong at -15 dB, now 8%. It then speaks from the message alone, at a
-  usual pace, in a voice of its own. Messages get that far only with a burst (`pipeline/README.md`).
+- **The weaker the voice, the less the audio has to say** (`level_db`, `HEARD_WHEN`, `HEARD_HOW`). Followed blindly it garbled the words: 47% wrong at -15 dB. Without it
+  the talker is gone. So from about -4 dB down the spectrum made with the audio is averaged with one made from the words alone, half and half from -6 to -10 dB, and
+  from -13 dB only the words speak. Messages get that far only with a burst (`pipeline/README.md`). Word errors in percent and STOI, 8 clips, by the voice's mean level:
+
+  | | -3 dB | -5 | -7 | -9 |
+  |---|---|---|---|---|
+  | audio only | 12, 0.73 | 13, 0.69 | 23, 0.58 | 37, 0.47 |
+  | half and half | 9, 0.71 | 8, 0.67 | 8, 0.60 | 10, 0.50 |
+  | words only | 7, 0.57 | 8, 0.56 | 7, 0.51 | 12, 0.44 |
 - DNSMOS, a model of how good speech sounds to people, at 0 dB: 3.1. C6's own voice 3.0, plain SSB 1.4, the clean recordings 3.3. **One listener's ear
   counts for more, and hasn't been asked yet.**
 - It needs the message. Without one it mumbles (84 to 99% word errors), so the listener then hears the audio as received.

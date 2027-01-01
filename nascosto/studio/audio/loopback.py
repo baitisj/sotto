@@ -147,6 +147,7 @@ class LoopbackBackend(AudioBackend):
         self.channel_config = channel_config
         self.realtime = realtime
         self.air = _Air()
+        self.voice_s: float | None = None               # how much of what is sent next is voice; None: all of it
         self.last_tx: np.ndarray | None = None          # what the channel put on the air last
 
     def inputs(self) -> list[Device]:
@@ -170,7 +171,8 @@ class LoopbackBackend(AudioBackend):
         if cfg is None:
             return x
         from nascosto.c4_channel import HfSsbChannel
-        parts = HfSsbChannel(snr_ref="active").apply_parts(x, cfg)
+        level_s = None if self.voice_s is None else PAD_S + self.voice_s
+        parts = HfSsbChannel(snr_ref="active", level_s=level_s).apply_parts(x, cfg)
         noise = parts.get("rx_noise")
         if noise is not None and len(noise):
             self.air.noise_sigma = max(float(np.std(noise)), 1e-6)

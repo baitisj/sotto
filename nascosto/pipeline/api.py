@@ -44,13 +44,15 @@ def transmit(pcm: np.ndarray, sr: int = SAMPLE_RATE_HZ, *, frontend=None, events
              cfg: PipelineConfig | None = None, lm=None) -> Marked:
     """Give a frontend (C1's SpeechFrontend(open_recognizer(folder)); keep it, loading takes a while) or ready events."""
     cfg = cfg or PipelineConfig()
-    s = Transmitter(frontend, cfg, lm=lm).send(_mono16k(pcm, sr), events=events)
+    pcm = _mono16k(pcm, sr)
+    s = Transmitter(frontend, cfg, lm=lm).send(pcm, events=events)
     payload = b"".join(s.packets[:s.n_sent])
     return Marked(s.pcm.astype(np.float32), payload, s.events, {
         "mode": cfg.carriers,
         "payload_bytes": len(payload),
         "bit_rate": 8 * len(payload) / s.seconds,
         "blocks": s.n_sent,
+        "voice_s": len(pcm) / SAMPLE_RATE_HZ,         # where the voice ends and a burst, if any, starts
         "blocks_dropped": len(s.packets) - s.n_sent,        # no room for them
         "spans": s.spans,                                   # 32 ms slots each block takes
     })

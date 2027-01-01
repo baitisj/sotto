@@ -7,7 +7,7 @@ from nascosto.c1_phoneme import symbols as S
 from nascosto.c6_neural import NeuralVoice, find_voice
 from nascosto.c6_neural.features import FPS, HI, HOP, LO, features, tuned
 from nascosto.c6_neural.place import SILENCE, frames, phones, place
-from nascosto.c6_neural.voice import N_FFT, overlap_add
+from nascosto.c6_neural.voice import HEARD_HOW, HEARD_WHEN, N_FFT, _share, overlap_add
 from nascosto.contracts import PhonemeEvent
 
 
@@ -88,6 +88,13 @@ def test_a_weak_signal_becomes_clear():
     assert len(out) == len(pcm) and np.abs(out).max() <= 0.99
     assert stoi(pcm, out, 16000) > 0.72
     assert FPS == 93.75
+
+
+def test_the_weaker_the_voice_the_less_it_is_believed():
+    for table in (HEARD_WHEN, HEARD_HOW):
+        shares = [_share(table, db) for db in range(-20, 20)]
+        assert shares == sorted(shares) and shares[0] == 0 and shares[-1] == 1 and _share(table, np.inf) == 1
+    assert _share(HEARD_HOW, -8.0) == 0.5
 
 
 @pytest.mark.skipif(find_voice() is None, reason="needs the networks in $NASCOSTO_VOICE")
