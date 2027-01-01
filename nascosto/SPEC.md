@@ -6,11 +6,21 @@ phase watermark (`docs/watermark.html`) and SottoTTS neural voices (`c/tts/stts_
 
 ## 1. Concept & Design Goals
 
-Nascosto piggybacks a low-bitrate, erasure-tolerant phoneme stream inside the odd harmonics
-(500–2600 Hz) of real analog SSB voice using second-difference phase modulation, then fuses the
-decoded phonemes with noise-robust analog cues (pitch $f_0$, voicing, energy, and 20-band
-SNR-weighted spectral hints) at the receiver to reconstruct intelligible speech well below the
-analog SSB readability floor—while remaining 100% copyable on any legacy analog SSB receiver.
+> [!IMPORTANT]
+> **Amateur Radio Legality & Non-Obfuscation Principle:** Nascosto's goal is **not** to obfuscate,
+> encrypt, or transmit covert or hidden messages over Amateur Radio — doing so is **illegal**
+> (e.g., FCC 47 CFR § 97.113(a)(4) and equivalent international amateur radio regulations).
+> Every bit carried in Nascosto's auxiliary data stream is an open, publicly documented,
+> unencrypted forward-error-correction representation of the *exact same spoken voice* being
+> transmitted on analog SSB. The sole purpose of this auxiliary data is to improve SSB reception
+> and restore speech clarity to weak signals that would otherwise be buried in noise for human
+> listeners. The project name *Nascosto* refers strictly to keeping the auxiliary signal
+> unobtrusive to legacy analog SSB receivers — never to concealing or obscuring message content.
+
+Nascosto carries a low-bitrate, erasure-tolerant speech-transcript stream alongside real analog
+SSB voice, then fuses the decoded words/phonemes with noise-robust analog cues (pitch $f_0$,
+voicing, energy, and spectral hints) at the receiver to reconstruct intelligible speech well below
+the analog SSB readability floor—while remaining copyable on any legacy analog SSB receiver.
 
 | Goal | Target |
 |---|---|
@@ -240,6 +250,24 @@ stays soft in pauses, drops under quiet speech and rises with loud speech. With 
 at -6 / -3 / 0 / 3 dB, against 3 / 9 / 19 / 27 for Mode H alone. It is audible on a strong signal.
 [`HISS.md`](c3_wm_tx/HISS.md) is the definition, [`RESULTS.md`](c3_wm_tx/RESULTS.md) has the numbers. The contracts have room for it since
 version 3. C2 and C5 don't use it yet.
+
+---
+
+## 8. Implementation Record (2026-12-31): Deviations from the Original Plan & Solutions
+
+As the full closed-loop system was built and measured against real HF channels (AWGN, 50 Hz CFO,
+crystal roofing filters, and Watterson fading), several components evolved significantly from the
+initial Wave 0 plan. All of these changes remain publicly specified and unencrypted.
+
+| Component | Original Plan (Sections 2–4) | What Was Actually Built & Why |
+|---|---|---|
+| **C1 (`c1_phoneme/`)** | Streaming phoneme recognizer + 38–52 bps raw phoneme/duration codec (later "Profile L" 18–26 bps). | **Word-level arithmetic coding (`WordCodec`) + optional Neural LM (`NeuralWordLM`):** Streaming word CTC (`CtcWords`, NVIDIA FastConformer) feeds a 65k-word trigram + rare-word arithmetic coder (`word_tables.npz`, with phoneme escape for OOVs), shrinking utterances far below raw phonemes. In `one_stream` mode, dropping in-message timing anchors (`anchor_interval_ms=None`) saved further bits because C6's neural aligner recovers timing from the audio. An optional `SmolLM2-135M` int8 ONNX predictor (`NeuralWordLM`) cuts stream size by a further **18.9%** (`8.74` vs. `10.78 bits/word`). |
+| **C2 (`c2_fec/`)** | Streaming `K=7` rate-1/2 convolutional code + soft Viterbi + phonotactic reranker. | **Interleaved `boxplus` Polar SCL + `one_stream` coding:** Convolutional coding could not operate reliably near 0 dB with bursty unvoiced erasures and fading. Replaced by length-1024 (standalone packet) and length-4096 (`one_stream`, `L=256`) `boxplus` Polar codes with 16-bit CRC + `framing.surprise()` false-alarm gating (`wrong == 0`), 75-tone spectral Shannon `slot_weights()`, and multi-pass C5→C2 rereads (`rereads=3`). |
+| **C3 (`c3_wm_tx/`)** | Odd-harmonic second-difference phase modulation (4 bits / 32 ms, 500–2600 Hz). | **Mode H + 75-tone adaptive Hiss + TX Voice Prep:** Harmonic phase alone topped out at ~9–19 bit/s at 0 dB. Added Mode H (harmonic-to-neighbor differential phase, 600–2700 Hz), a 75-tone adaptive hiss carrier (`HissSlotTx`, 120 bits / 32 ms) for weak-signal survivability, and TX voice compression/leveling (`voice_prep.py`, PR #255). *Tradeoff:* M1 clean-channel transparency is intentionally traded when hiss is enabled; Mode H alone remains transparent. |
+| **C5 (`c5_wm_rx/`)** | Blind harmonic comb $(f_0, \Delta f)$ tracker alone. | **Hiss-coupled acquisition + MRC + LOO `pilot_z` lock:** Hiss pilot acquisition locks timing and $\Delta f$ down to -3 dB and cues Mode H. Replacing phase-only derotation with local complex MRC channel-gain weighting (`h_loc`) and LOO `pilot_z` lock detection lifted soft-value MI by **+25–44%** in Watterson fading; raising Mode H `voiced_cap` to `2.5` nats recovered +18–20% Mode H MI. |
+| **C6 (`c6_synth/` + `c6_neural/`)** | Parametric SottoTTS sinusoidal + hiss synthesizer (`c6_synth/`). | **Opt-in Neural Voice (`c6_neural/`, PR #256):** Sotto's parametric vocoder hit an intelligibility/naturalness ceiling (~0.55–0.63 STOI at 0 dB). Adding `place.onnx` (audio-to-phoneme alignment), `mel.onnx` (harmonic-preserving clean mel estimator), and `vocos.onnx` (24 kHz neural vocoder) lifted 0 dB STOI to **0.77** and cut closed-loop WER to **18 / 8 / 8 / 5%** at 0 / 3 / 6 / 9 dB and **9%** at 3 dB fading — **passing M3 and M4 for the first time** (M4 gain: **5.9 dB** vs. 3 dB target). `c6_synth/` remains the zero-download default. |
+| **Distribution (`studio/`)** | Not originally specified. | **One-click SHA-256-verified model downloads:** Optional large ONNX models (`nascosto-words-1`, `nascosto-voice-1`, `nascosto-lm-1`) are kept out of git and fetched on demand from GitHub Releases with pinned SHA-256 checksums in `nascosto/studio/recognizer.py`. |
+
 
 
 
