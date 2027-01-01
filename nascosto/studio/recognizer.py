@@ -42,6 +42,15 @@ PHONE_PACKAGES = {                       # for a phone model (ZIPA). Module: wha
 WORD_PACKAGES = {                        # the same for a word model, such as MODEL
     "sherpa_onnx": "sherpa-onnx==2.0.4 sherpa-onnx-core==2.0.4",
 }
+LM_MODEL = "nascosto-lm-1"
+LM_URL = "https://github.com/baitisj/sotto/releases/download/nascosto-voice-1"
+LM_FILES = {                             # name: bytes, SHA-256
+    "lm.int8.onnx": (155225748, "0498afab160840de9128fe08af87baf50325a34ac7c21d0d10c27ecbdac745aa"),
+    "bpe.json": (2057794, "b2e1420d4ce590ca4c65ce5f7201cdd62203b97e4a3c0fb4c8810f2910339da1"),
+}
+LM_PACKAGES = {                          # for NeuralWordLM (SmolLM2-135M int8 ONNX)
+    "onnxruntime": "onnxruntime==1.32.0",
+}
 Progress = Callable[[str], None] | None
 
 
@@ -108,6 +117,40 @@ def get_recognizer(folder: str = "", progress: Progress = None, cancel: threadin
     need = missing_packages(folder)
     if need:
         install(need, packages_for(folder), "the model", lambda: missing_packages(folder), say, cancel)
+    return folder
+
+
+def lm_model_dir() -> str:
+    return os.path.join(data_dir(), "models", LM_MODEL)
+
+
+def has_lm_model(folder: str) -> bool:
+    return bool(folder) and (
+        os.path.isfile(os.path.join(folder, "lm.int8.onnx")) or os.path.isfile(os.path.join(folder, "lm.onnx"))
+    ) and os.path.isfile(os.path.join(folder, "bpe.json"))
+
+
+def missing_lm_packages() -> list[str]:
+    use_packages()
+    return [m for m in LM_PACKAGES if importlib.util.find_spec(m) is None]
+
+
+def lm_ready(folder: str = "") -> bool:
+    folder = folder or lm_model_dir()
+    return has_lm_model(folder) and not missing_lm_packages()
+
+
+def get_lm(folder: str = "", progress: Progress = None, cancel: threading.Event | None = None) -> str:
+    """Fetch C1's optional neural LM (nascosto-lm-1) and onnxruntime if missing; returns the model folder."""
+    say = progress or (lambda _m: None)
+    cancel = cancel or threading.Event()
+    if not has_lm_model(folder):
+        folder = lm_model_dir()
+        if not has_lm_model(folder):
+            fetch(folder, LM_URL, LM_FILES, "the language model", say, cancel)
+    need = missing_lm_packages()
+    if need:
+        install(need, LM_PACKAGES, "the language model", missing_lm_packages, say, cancel)
     return folder
 
 
