@@ -24,6 +24,9 @@ OUT(channel) int w_channel(double *x, int n, double snr_db, double cfo, int crys
   return nasc_channel(x, n, snr_db, cfo, crystal, fading, level_n, seed);
 }
 OUT(receive) int w_receive(const double *x, int n) { return nasc_receive(x, n, &got, js_progress); }
+OUT(got_voice_end) int w_voice_end(void) { return got.voice_end; }
+OUT(voice_set) int w_voice_set(const void *file, int bytes) { return nasc_voice_set(file, bytes); }
+OUT(speak) int w_speak(const double *x, int n, double df, const char *text, double *out) { return nasc_speak(x, n, df, text, out, js_progress); }
 OUT(got_msg) const uint8_t *w_msg(void) { return got.msg; }
 OUT(got_len) int w_len(void) { return got.msg_len; }
 OUT(got_locked) int w_locked(void) { return got.locked; }

@@ -99,7 +99,7 @@ textarea:focus-visible, select:focus-visible, input:focus-visible, .file:focus-w
 <main>
   <header>
     <h1>Nascosto in your browser</h1>
-    <p class="lede">Give it a voice and the words it says. The sender lays the words under the voice as a faint hiss, the signal goes through a noisy short-wave channel, and a receiver that knows nothing but the format reads the words back.</p>
+    <p class="lede">Give it a voice and the words it says. The sender lays the words under the voice as a faint hiss, the signal goes through a noisy short-wave channel, and a receiver that knows nothing but the format reads the words back and speaks them again in the talker's voice.</p>
     <p class="note">The sender, the receiver and the channel all run on this page, in C compiled to WebAssembly. The channel is simulated.</p>
   </header>
 
@@ -123,7 +123,8 @@ textarea:focus-visible, select:focus-visible, input:focus-visible, .file:focus-w
         <fieldset><legend>Listen to</legend><div class="seg">
           <button type="button" class="ord" id="play-voice" aria-pressed="false" disabled>The voice</button>
           <button type="button" class="ord" id="play-air" aria-pressed="false" disabled>What was sent</button>
-          <button type="button" class="nas" id="play-heard" aria-pressed="false" disabled>What the receiver hears</button>
+          <button type="button" class="ord" id="play-heard" aria-pressed="false" disabled>What the receiver hears</button>
+          <button type="button" class="nas" id="play-spoken" aria-pressed="false" disabled>The voice, rebuilt</button>
         </div></fieldset>
       </div>
       <div>
@@ -142,13 +143,13 @@ textarea:focus-visible, select:focus-visible, input:focus-visible, .file:focus-w
   <section aria-labelledby="h-not">
     <h2 id="h-not">What this page leaves out</h2>
     <ul>
-      <li><b>The rebuilt voice.</b> The full receiver speaks the words again in the talker's voice. Its networks are a 105 MB download and have not been ported. <a href="nascosto.html">Hear it in recordings</a>.</li>
+      <li><b>Full-size weights.</b> The networks that rebuild the voice are stored here in 4 bits a weight, 16 MB in place of 105. They measure slightly less clear, and a speech recognizer gets as many words right.</li>
       <li><b>The speech recognizer.</b> The full sender writes down the words by itself (132 MB). Here you type them.</li>
       <li><b>The harmonics.</b> The full sender also carries bits in the phase of the voice's harmonics. Here only the hiss does, so without the hiss alone at the end this page can need a stronger signal.</li>
     </ul>
   </section>
 
-  <footer><p>Code: <a href="https://github.com/baitisj/sotto/tree/main/nascosto/c">nascosto/c</a>, MIT. Voices: LibriSpeech speakers 251 and 3536 (CC BY 4.0).</p></footer>
+  <footer><p>Code: <a href="https://github.com/baitisj/sotto/tree/main/nascosto/c">nascosto/c</a>, MIT. Voices: LibriSpeech speakers 251 and 3536 (CC BY 4.0). The rebuilt voice is played by <a href="https://github.com/gemelo-ai/vocos">Vocos</a> (MIT); its other two networks learned from LibriTTS-R (CC BY 4.0).</p></footer>
 </main>
 
 <script type="module">
@@ -159,7 +160,9 @@ const CLIPS = {
 };
 const $ = (id) => document.getElementById(id);
 const say = (t, bad) => { $("status").textContent = t; $("status").classList.toggle("stop", !!bad); };
-const sound = { voice: null, air: null, heard: null };
+const sound = { voice: null, air: null, heard: null, spoken: null };
+let message = null;                                            // what was read, when all of it was
+let voiceHere = false;
 let loaded = false, busy = false, seed = 1, which = "v-251";
 
 /* ---- the sliders ---- */
@@ -186,7 +189,7 @@ function choose(id, x) {
   for (const k of ["v-251", "v-3536", "record", "file-box"]) $(k).setAttribute("aria-pressed", k === id);
   stop();
   sound.voice = x;
-  sound.air = sound.heard = null;
+  sound.air = sound.heard = sound.spoken = message = null;
   draw();
   buttons();
 }
@@ -247,9 +250,11 @@ function stop() {
 for (const k of Object.keys(sound)) $("play-" + k).onclick = () => {
   const again = playing?.key === k;
   stop();
-  if (again || !sound[k]) return;
+  if (again) return;
   audio ??= new AudioContext();
   audio.resume();
+  if (k === "spoken" && !sound.spoken) return rebuild();
+  if (!sound[k]) return;
   const x = sound[k], b = audio.createBuffer(1, x.length, FS), node = audio.createBufferSource(), gain = audio.createGain();
   let top = 1e-9;
   for (const v of x) top = Math.max(top, Math.abs(v));
@@ -269,6 +274,15 @@ for (const k of Object.keys(sound)) $("play-" + k).onclick = () => {
     requestAnimationFrame(move);
   })();
 };
+
+function rebuild() {                                           // the first time, its networks load too
+  if (!message || busy) return;
+  busy = true;
+  buttons();
+  bar(0);
+  say(voiceHere ? "Rebuilding the voice…" : "Loading the voice (17 MB, once)…");
+  worker.postMessage({ rebuild: { ...message, heard: sound.heard.slice(0, message.end) } });
+}
 
 /* ---- the spectrogram ---- */
 function fft(re, im) {
@@ -317,7 +331,7 @@ const worker = new Worker("nascosto-worker.js", { type: "module" });
 const bar = (v) => { $("bar").style.width = 100 * v + "%"; };
 function buttons() {
   $("go").disabled = !loaded || busy || !sound.voice;
-  for (const k of Object.keys(sound)) $("play-" + k).disabled = !sound[k];
+  for (const k of Object.keys(sound)) $("play-" + k).disabled = !sound[k] && !(k === "spoken" && message && !busy);
 }
 function verdict(kind, big, text) {
   $("got-box").className = "copy " + kind;
@@ -328,6 +342,7 @@ function go() {
   const text = $("text").value.trim();
   if (!text) { say("Type the words first.", true); return $("text").focus(); }
   busy = true;
+  message = sound.spoken = null;
   stop();
   buttons();
   bar(0);
@@ -344,9 +359,18 @@ $("go").onclick = go;
 
 worker.onerror = (e) => { busy = false; say("The WebAssembly did not start (" + (e.message || "worker error") + ").", true); };
 worker.onmessage = ({ data: m }) => {
-  if (m.failed) { busy = false; buttons(); verdict("", "–", ""); return say("It stopped: " + m.failed + ".", true); }
-  if (m.loading !== undefined) { bar(m.loading); return loaded || say(`Loading the word tables (9 MB), ${Math.round(100 * m.loading)}%`); }
+  if (m.failed) { busy = false; buttons(); bar(0); if (!message) verdict("", "–", ""); return say("It stopped: " + m.failed + ".", true); }
+  if (m.loading !== undefined) { bar(m.loading); return say(`Loading the ${loaded ? "voice (17 MB, once)" : "word tables (9 MB)"}, ${Math.round(100 * m.loading)}%`); }
   if (m.reading !== undefined) return bar(m.reading);
+  if (m.spoken) {
+    busy = false;
+    voiceHere = true;
+    sound.spoken = m.spoken;
+    bar(0);
+    buttons();
+    say(`The voice was rebuilt from the noisy sound and the words, in ${m.seconds.toFixed(1)} s.`);
+    return $("play-spoken").click();
+  }
   if (m.ready) {
     loaded = true;
     bar(0);
@@ -364,6 +388,7 @@ worker.onmessage = ({ data: m }) => {
     return say("Receiving: looking for the signal, then reading it…");
   }
   busy = false;
+  if (m.whole && m.words) message = { words: m.words, offset: m.offset, end: m.voiceEnd };
   buttons();
   bar(0);
   if (m.tooLong) {
@@ -373,7 +398,7 @@ worker.onmessage = ({ data: m }) => {
   const how = `off tune by ${signed(m.offset.toFixed(1))} Hz, read in ${m.seconds.toFixed(1)} s`;
   if (m.whole) {
     verdict("good", m.words === m.sent ? "Every word" : "Arrived, but different", m.words ?? "");
-    say(`The receiver found the signal by itself: ${how}.`);
+    say(`The receiver found the signal by itself: ${how}. Now hear the voice, rebuilt.`);
   } else {
     verdict("bad", "Nothing", m.locked ? "The signal is there, but the noise ate too much of the message, and the receiver does not guess." : "No signal found.");
     say(m.locked ? `The receiver found the signal (${how}), but the message did not pass its checksum.` : "The receiver found no signal.");

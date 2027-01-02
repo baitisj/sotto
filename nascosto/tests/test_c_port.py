@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import json
 import os
 import re
 import shutil
@@ -199,3 +200,47 @@ def test_wasm(tmp_path):
     out = np.fromfile(tmp_path / "out.f32", np.float32)
     want = clib.send(v, clib.pack_text(TEXT)[0], 1)
     assert out.shape == want.shape and np.abs(out - want).max() < 1e-5
+
+
+def test_how_words_sound():
+    """The committed list is what the front end says, and a message's words give the phonemes the Python's receiver gets."""
+    from nascosto.c.voice_file import sounds
+    with np.load(os.path.join(clib.DOCS, "nascosto-sounds.npz")) as z:
+        assert np.array_equal(z["sounds"], sounds())
+    codec = WordCodec(anchor_interval_ms=None, espeak=False)
+    for text in (
+        TEXT,
+        RARE,
+    ):
+        msg = codec.pack_text(text)
+        out = np.zeros(2000, np.uint8)
+        n = lib().nasc_text_sounds(clib.unpack_text(msg).encode(), p(out), len(out))
+        assert out[1:n].tolist() == [e.ph_id for e in codec.unpack(msg)][1:-1]
+
+
+@lru_cache(maxsize=1)
+def noisy() -> tuple[np.ndarray, str]:
+    with open(os.path.join(clib.ROOT, "data", "transcripts.json"), encoding="utf-8") as f:
+        text = json.load(f)["clips"]["libri_2428_m"]["text"]
+    return air(prepare(voice()), 0.0), clib.unpack_text(clib.pack_text(text.lower())[0])
+
+
+def test_voice_is_clearer_than_what_came_in():
+    from pystoi import stoi
+    x, text = noisy()
+    y = clib.speak(x, text, 50.0)
+    assert np.abs(y).max() == pytest.approx(0.6)
+    assert stoi(voice(), y, 16000) > max(0.72, stoi(voice(), x, 16000) + 0.1)
+
+
+def test_voice_matches_the_networks():
+    """Against the full-size ONNX files, when $NASCOSTO_VOICE has them: its waves drift, its speech does not."""
+    pytest.importorskip("onnxruntime")
+    from pystoi import stoi
+    from nascosto.c6_neural import NeuralVoice, find_voice
+    if find_voice() is None:
+        pytest.skip("needs $NASCOSTO_VOICE")
+    x, text = noisy()
+    codec = WordCodec(anchor_interval_ms=None, espeak=False)
+    want = NeuralVoice(find_voice()).speak(x, codec.unpack(codec.pack_text(text)), 50.0)
+    assert stoi(want, clib.speak(x, text, 50.0), 16000) > 0.93

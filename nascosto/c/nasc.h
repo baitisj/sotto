@@ -5,7 +5,8 @@
  *   nasc_fec.c     c2_fec/polar.py, framing.py, interleave.py
  *   nasc_tx.c      c3_wm_tx/hiss.py, lift.py, pipeline/voice_prep.py
  *   nasc_rx.c      c5_wm_rx/hissrx.py, fading.py
- *   nasc_link.c    pipeline/link.py, the hiss alone: no Mode H, no synthetic voice
+ *   nasc_link.c    pipeline/link.py, the hiss alone: no Mode H
+ *   nasc_voice.c   c6_neural: the neural voice, its networks in 4 bits
  *   nasc_chan.c    c4_channel: a practice channel for demos (its noise is its own)
  * Each end works with the Python's other end. README.md says what is not here yet.
  *
@@ -107,6 +108,7 @@ typedef struct {
   int msg_len;
   double df, evidence;
   int burst_units, rereads;
+  int voice_end;                 /* the sample where the burst starts, or n */
   uint8_t msg[NASC_MAX_PACKETS * NASC_MAX_BLOCK];
 } nasc_received;
 int nasc_receive(const double *pcm, int n, nasc_received *out, nasc_progress tell);
@@ -118,6 +120,16 @@ void nasc_words_set(const char *name, const void *data, int bytes);
 int nasc_words_ready(void);
 int nasc_pack_text(const char *text, int start_ms, uint8_t *out, int cap, char *skipped, int skipped_cap);
 int nasc_unpack_text(const uint8_t *msg, int len, char *out, int cap);
+/* Words as nasc_unpack_text() gives them -> SottoTTS symbols, a space before each word. Needs one more array, "sounds"
+ * (docs/nascosto-sounds.npz). Returns how many, or -1 */
+int nasc_text_sounds(const char *text, uint8_t *out, int cap);
+
+/* ---- nasc_voice.c ---- */
+/* file: docs/nascosto-voice.bin. Takes 105 MB of memory; the file may go afterwards */
+int nasc_voice_set(const void *file, int bytes);
+/* The received audio (without the burst) and the words in it -> the voice again, peak 0.6; df: how far off tune.
+ * Returns the number of phonemes said, or -1 */
+int nasc_speak(const double *pcm, int n, double df, const char *text, double *out, nasc_progress tell);
 
 /* ---- nasc_chan.c ---- */
 /* fading: 0 none, 1 good, 2 moderate, 3 poor. level_n: snr_db counts from the first level_n samples (0: all) */

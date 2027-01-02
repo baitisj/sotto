@@ -47,7 +47,11 @@ static int *word_len;
 static int64_t *weight, *bucket, *rare_w, *rare_sum;
 static uint32_t cum[1024], freq[1024];  /* one place a bucket (the rare words have 586), or a word in one */
 
+static const uint8_t *sounds;           /* each word's phonemes, 255 after each (voice_file.py) */
+static int n_sounds, *sound_at;
+
 void nasc_words_set(const char *name, const void *data, int bytes) {
+  if (!strcmp(name, "sounds")) { sounds = data; n_sounds = bytes; free(sound_at); sound_at = 0; return; }
   for (int i = 0; i < N_TABLES; i++) if (!strcmp(name, NAMES[i])) { tab[i].p = data; tab[i].n = bytes; }
   ready = 0;
 }
@@ -498,4 +502,44 @@ int nasc_unpack_text(const uint8_t *msg, int len, char *out, int cap) {
   }
   out[at] = 0;
   return c.bad ? -1 : n;
+}
+
+/* ------------------------------------------------------------------ how words sound */
+
+static int sound_places(void) {
+  if (sound_at) return 1;
+  int all = n_vocab + 1 + n_rare, at = 0;
+  if (!sounds || !(sound_at = malloc(sizeof *sound_at * all))) return -1;
+  for (int i = 0; i < all; i++) {
+    sound_at[i] = at;
+    if (i == n_vocab) continue;                                 /* the empty place has none */
+    while (at < n_sounds && sounds[at] != 255) at++;
+    if (at++ >= n_sounds) { free(sound_at); sound_at = 0; return -1; }
+  }
+  return 1;
+}
+
+int nasc_text_sounds(const char *text, uint8_t *out, int cap) {
+  int at = 0;
+  if (nasc_words_ready() < 0 || sound_places() < 0) return -1;
+  for (const char *s = text; *s;) {
+    if (*s == ' ') { s++; continue; }
+    const char *e = s;
+    while (*e && *e != ' ') e++;
+    int n = (int)(e - s);
+    if (at < cap) out[at++] = 2;                                /* a space: a word starts */
+    if (n > 2 && *s == '/' && e[-1] == '/') {
+      for (const char *q = s + 1; q < e - 1;) {
+        int k = 0, l = 1;
+        for (; k < 64; k++) if (!strncmp(q, PHONE[k], l = (int)strlen(PHONE[k]))) break;
+        if (k < 64 && at < cap) out[at++] = (uint8_t)k;
+        q += k < 64 ? l : 1;
+      }
+    } else {
+      int id = find(s, n);
+      if (id >= 0) for (int i = sound_at[id]; sounds[i] != 255 && at < cap; i++) out[at++] = sounds[i];
+    }
+    s = e;
+  }
+  return at;
 }

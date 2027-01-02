@@ -49,6 +49,10 @@ for (const [burst, snr] of [[1, -10], [0, 0]]) {
   check(r.whole && n.unpack(r.msg) === sent, `burst ${burst} s, ${snr} dB: "${r.whole ? n.unpack(r.msg) : ""}", ` +
     `${r.offset.toFixed(1)} Hz off, sent in ${ms} ms, read in ${Date.now() - t} ms`);
 }
+await n.loadVoice(read("nascosto-voice.bin"), read("nascosto-sounds.npz"));
+const t1 = Date.now(), spoken = n.speak(n.channel(voice, { snr: 0, offset: 40 }), sent, 40);
+const loud = spoken.reduce((a, v) => Math.max(a, Math.abs(v)), 0);
+check(spoken.length === voice.length && Math.abs(loud - 0.6) < 1e-3, `the voice was rebuilt in ${Date.now() - t1} ms`);
 const r = n.receive(n.channel(voice, { snr: 10 }));
 check(!r.whole && !r.packets, `the voice without hiss carries nothing (locked ${r.locked})`);
 check(told > 0.9, "progress was told");

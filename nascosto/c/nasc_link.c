@@ -70,6 +70,11 @@ int nasc_receive(const double *pcm, int n, nasc_received *out, nasc_progress tel
   out->df = i.df;
   out->evidence = i.evidence;
   out->burst_units = i.burst_units;
+  out->voice_end = n;
+  if (i.burst_units) {
+    int at = i.start + (i.burst_end - i.burst_units * NASC_UNIT) * SLOT;
+    if (at < n) out->voice_end = at > 0 ? at : 0;
+  }
   out->locked = i.evidence >= NASC_MIN_EVIDENCE;
   if (!out->locked) { ok = 0; goto out; }
   llr = calloc((size_t)i.slots * NASC_COLS, sizeof *llr);
