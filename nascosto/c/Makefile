@@ -15,6 +15,7 @@ SRCS = \
   nasc_link.c \
   nasc_chan.c \
   nasc_words.c \
+  nasc_voice.c \
   $(KISS)/kiss_fft.c
 
 all: build/libnascosto.so

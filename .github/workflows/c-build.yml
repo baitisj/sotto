@@ -21,6 +21,8 @@ on:
       - 'docs/nascosto.wasm'
       - 'docs/nascosto-words.npz'
       - 'docs/nascosto-phones.npz'
+      - 'docs/nascosto-sounds.npz'
+      - 'docs/nascosto-voice.bin'
       - '.github/workflows/nascosto.yml'
       - '.github/workflows/nascosto-studio.yml'
       - '.github/workflows/watermark.yml'

@@ -18,6 +18,8 @@ on:
       - 'docs/nascosto.wasm'
       - 'docs/nascosto-words.npz'
       - 'docs/nascosto-phones.npz'
+      - 'docs/nascosto-sounds.npz'
+      - 'docs/nascosto-voice.bin'
       - 'c/kissfft/**'
       - '.github/workflows/nascosto.yml'
   pull_request:
@@ -31,6 +33,8 @@ on:
       - 'docs/nascosto.wasm'
       - 'docs/nascosto-words.npz'
       - 'docs/nascosto-phones.npz'
+      - 'docs/nascosto-sounds.npz'
+      - 'docs/nascosto-voice.bin'
       - 'c/kissfft/**'
       - '.github/workflows/nascosto.yml'
 

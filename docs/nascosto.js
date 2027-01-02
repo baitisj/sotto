@@ -74,6 +74,20 @@ export async function loadNascosto(wasm, words, phones, onProgress = () => {}) {
       if (x.channel(p, pcm.length, snr, offset, filter ? 1 : 0, fading, level, seed) < 0) throw new Error("the channel failed");
       return audio(p, pcm.length);
     }),
+    // The neural voice: the bytes of nascosto-voice.bin and nascosto-sounds.npz, once
+    loadVoice: async (voice, sounds) => {
+      const s = (await unzip(sounds)).sounds;
+      x.words_set(str("sounds"), put(s), s.length);
+      const bytes = new Uint8Array(voice), p = put(bytes), ok = x.voice_set(p, bytes.length);
+      x.release(p);
+      if (ok !== 1) throw new Error("the voice file is damaged");
+    },
+    // the received audio up to voiceEnd, and the words read from it -> the voice again
+    speak: (pcm, words, offset = 0) => using((keep) => {
+      const out = keep(alloc(8 * pcm.length));
+      if (x.speak(keep(putAudio(pcm)), pcm.length, offset, keep(str(words)), out) < 0) throw new Error("the voice failed");
+      return audio(out, pcm.length);
+    }),
     receive: (pcm) => using((keep) => {
       if (x.receive(keep(putAudio(pcm)), pcm.length) < 0) throw new Error("receiving failed");
       const at = x.got_msg();
@@ -85,6 +99,7 @@ export async function loadNascosto(wasm, words, phones, onProgress = () => {}) {
         rereads: x.got_rereads(),
         offset: x.got_df(),
         evidence: x.got_evidence(),
+        voiceEnd: x.got_voice_end(),     // where the burst starts, if there is one
         msg: mem().slice(at, at + x.got_len()),
       };
     }),

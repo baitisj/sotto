@@ -9,6 +9,7 @@ import subprocess
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DOCS = os.path.join(os.path.dirname(ROOT), "docs")
 DATA = os.path.join(ROOT, "c1_phoneme", "data")
 
 
@@ -29,7 +30,7 @@ class Received(C.Structure):
     _fields_ = [
         *((k, C.c_int) for k in ("locked", "whole", "packets", "msg_len")),
         *((k, C.c_double) for k in ("df", "evidence")),
-        *((k, C.c_int) for k in ("burst_units", "rereads")),
+        *((k, C.c_int) for k in ("burst_units", "rereads", "voice_end")),
         ("msg", C.c_uint8 * 4096),
     ]
 
@@ -51,6 +52,7 @@ def lib() -> C.CDLL:
     x.nasc_rx_read.argtypes = [C.c_void_p, C.c_void_p, C.c_int, C.c_void_p]
     x.nasc_rx_reread.argtypes = [C.c_void_p, C.c_void_p, C.c_int]
     x.nasc_channel.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_double, C.c_int, C.c_int, C.c_int, C.c_uint32]
+    x.nasc_speak.argtypes = [C.c_void_p, C.c_int, C.c_double, C.c_char_p, C.c_void_p, C.c_void_p]
     x.nasc_tables()
     for name in ("word_tables", "tables"):
         with np.load(os.path.join(DATA, name + ".npz")) as z:
@@ -58,6 +60,9 @@ def lib() -> C.CDLL:
                 a = np.ascontiguousarray(z[k])
                 _KEPT.append(a)
                 x.nasc_words_set(k.encode(), p(a), a.nbytes)
+    with np.load(os.path.join(DOCS, "nascosto-sounds.npz")) as z:
+        _KEPT.append(z["sounds"])
+        x.nasc_words_set(b"sounds", p(_KEPT[-1]), _KEPT[-1].nbytes)
     assert x.nasc_words_ready() == 1
     return x
 
@@ -103,3 +108,13 @@ def read_hiss(pcm: np.ndarray) -> tuple[Info, np.ndarray]:
     llr = np.ctypeslib.as_array(i.llr, (i.slots, 120)).copy()
     lib().nasc_rx_free(r)
     return i, llr
+
+
+def speak(pcm: np.ndarray, text: str, df_hz: float = 0.0) -> np.ndarray:
+    with open(os.path.join(DOCS, "nascosto-voice.bin"), "rb") as f:
+        data = f.read()
+    assert lib().nasc_voice_set(data, len(data)) == 1
+    x = np.ascontiguousarray(pcm, float)
+    y = np.zeros_like(x)
+    assert lib().nasc_speak(p(x), len(x), df_hz, text.encode(), p(y), None) >= 0
+    return y
