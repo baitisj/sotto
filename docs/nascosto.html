@@ -202,6 +202,7 @@ footer p { max-width: none; }
   <section aria-labelledby="h-try">
     <h2 id="h-try">Try it</h2>
     <p><a href="https://github.com/baitisj/sotto/tree/main/nascosto/studio">Nascosto Studio</a> is the desktop app: record yourself, encode, send it through the simulated channel or to a radio, and decode. The <a href="https://github.com/baitisj/sotto/blob/main/nascosto/pipeline/README.md">measurements</a>, including the ones it fails, are in the same folder, and so is <a href="https://github.com/baitisj/sotto/tree/main/nascosto">all the code</a>, under the MIT licence. This page plays finished recordings; unlike the watermark page, it doesn't run the decoder in your browser.</p>
+    <p id="demo" hidden>Part of it does run in the browser: on the <a href="nascosto-demo.html">demo page</a> you type the words, set the noise, and the receiver reads them back. It leaves out the phase bits, the recognizer and the rebuilt voice.</p>
   </section>
 
   <footer><p>Nascosto was Jeff's idea (AG7EW), with part of the credit to Tyler. Voices: LibriSpeech dev-clean speakers 251 and 3536 (CC BY 4.0). Recognizer at the sender: NVIDIA FastConformer (CC BY 4.0). Neural voice: trained on LibriTTS-R (CC BY 4.0), played by Vocos (MIT). The clips and the curve are made by <a href="https://github.com/baitisj/sotto/blob/main/docs/samples/nascosto/render.py"><code>render.py</code></a>. <a href="index.html">sotto main page</a>.</p></footer>
@@ -241,6 +242,9 @@ function need(id, rows, goal, max) {
 }
 need("need-0", [["Phase alone", 19, ""], ["Phase and hiss", 60, "o"]], 32, 64);
 need("need-9", [["Hiss under the voice", 120, ""], ["One-second burst", 850, "o"]], 400, 900);
+
+// the demo page has its own pull request: name it only once it is there
+fetch("nascosto-demo.html", { method: "HEAD" }).then(r => { $("demo").hidden = !r.ok; }).catch(() => {});
 
 // ---------------------------------------------------------------- audio
 const upper = () => hear === "decoded" ? "received" : hear;      // the upper picture; the lower one is always the Nascosto receiver
