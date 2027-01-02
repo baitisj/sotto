@@ -432,14 +432,26 @@ def speech_span_ms(pcm: np.ndarray, frame: int = 160) -> tuple[int, int]:
     return a * 10, max(b * 10, a * 10 + 10)
 
 
+def _kind(cs) -> str:
+    if cs.kind == "auto":
+        return "pipeline" if pipeline_available() and cs.phonemes != "pattern" else "standin"
+    return cs.kind
+
+
+def voice_for(cs) -> str | None:
+    """What Decode will speak with under these settings: "neural", "synthesizer", or None when it won't speak."""
+    kind = _kind(cs)
+    if kind == "pipeline":
+        return "neural" if cs.neural and plain.available() else "synthesizer"
+    return "synthesizer" if kind == "standin" and cs.synth else None
+
+
 def make_codec(cs) -> Any:
     """From config.CodecSettings."""
-    kind = cs.kind
-    if kind == "auto":
-        kind = "pipeline" if pipeline_available() and cs.phonemes != "pattern" else "standin"
+    kind = _kind(cs)
     if kind == "pipeline":
         return PipelineCodec(cs.phonemes, cs.text, cs.c1_model_dir, prep=cs.prep, burst_s=cs.burst_s,
-                             neural=cs.neural and plain.available())
+                             neural=voice_for(cs) == "neural")
     if kind == "standin":
         return StandInCodec(cs.phonemes, cs.text, cs.c1_model_dir, cs.synth)
     if kind == "passthrough":

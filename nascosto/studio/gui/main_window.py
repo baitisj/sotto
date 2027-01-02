@@ -52,7 +52,7 @@ from nascosto.c6_neural import plain
 from .. import config as C
 from .. import recognizer as R
 from ..audio import available_backends, make_backend
-from ..codec import CODECS, CodecError
+from ..codec import CODECS, CodecError, voice_for
 from ..ptt import NullPtt, PttError, make_ptt
 from ..session import Session, SendRefused
 from .progress_button import ProgressButton, expected_fraction
@@ -74,6 +74,17 @@ PHONEME_SOURCES = (
     ("c1", "C1's recognizer (hears the words)"),
     ("pattern", "Test pattern (link check, stand-in only)"),
 )
+VOICES = {                               # what the badges on 4a and 4b say
+    "neural": "Neural voice",
+    "synthesizer": "C6 synthesizer",
+    "received": "Received audio, as it came",
+    None: "no voice",
+}
+BADGES = {                               # background; white text on all of them
+    "neural": "#7a3fb0",
+    "synthesizer": "#9a5a10",
+    "received": "#4a5560",
+}
 STEP_ROW = {                             # where a step's failure shows
     "encode": "recorded",
     "decode": "received",
@@ -177,6 +188,8 @@ class TakeRow(QGroupBox):
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.badge = QLabel("")
+        self.badge.hide()
         self.play = QPushButton("Play")
         self.save = QPushButton("Save…")
         self.load = QPushButton("Load…")
@@ -184,6 +197,7 @@ class TakeRow(QGroupBox):
             b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.actions = QHBoxLayout()
         under = QHBoxLayout()
+        under.addWidget(self.badge, 0, Qt.AlignmentFlag.AlignTop)
         under.addWidget(self.info, 1)
         for b in (self.play, self.save, self.load):
             under.addWidget(b, 0, Qt.AlignmentFlag.AlignTop)
@@ -193,6 +207,13 @@ class TakeRow(QGroupBox):
         lay.addWidget(self.wave)
         lay.addLayout(under)
         lay.addLayout(self.actions)
+
+    def set_badge(self, text: str, kind: str | None):
+        """kind: a colour of BADGES; None: plain text."""
+        self.badge.setText(text)
+        self.badge.setStyleSheet(f"background:{BADGES[kind]}; color:white; font-weight:bold; padding:3px 8px; border-radius:4px;"
+                                 if kind else "font-weight:bold; padding:3px 0px;")
+        self.badge.setVisible(bool(text))
 
 
 class VScroll(QScrollArea):
@@ -299,7 +320,7 @@ class MainWindow(QMainWindow):
             "recorded": TakeRow("recorded", "1. Recorded voice"),
             "marked": TakeRow("marked", "2. Encoded (marked) audio: what goes to the transmitter"),
             "received": TakeRow("received", "3. Received audio"),
-            "synth": TakeRow("synth", "4a. Synthetic voice only: rebuilt from the hidden words"),
+            "synth": TakeRow("synth", "4a. Synthetic voice only"),
             "boosted": TakeRow("boosted", "4b. Boosted: the final result"),
         }
         for key, row in self.rows.items():
@@ -1057,7 +1078,21 @@ class MainWindow(QMainWindow):
         if cod is not None:
             self.codec_label.setText(f"Active codec: {cod.name}")
 
+    def _show_voice(self):
+        """A badge on 4a and 4b: which voice made them, or will on the next Decode."""
+        coming = voice_for(self.s.codec)
+        synth, boosted = self.session.takes["synth"], self.session.takes["boosted"]
+        if synth is None:
+            self.rows["synth"].set_badge(f"Decode will use: {VOICES[coming]}", None)
+        else:
+            used = synth.info.get("voice") or "synthesizer"
+            self.rows["synth"].set_badge(VOICES[used] + (f" (next Decode: {VOICES[coming]})" if coming != used else ""), used)
+        spoken = boosted.info.get("spoken") if boosted is not None else None
+        used = None if spoken is None else (boosted.info.get("voice") or "synthesizer") if spoken else "received"
+        self.rows["boosted"].set_badge(VOICES[used] if used else "", used)
+
     def _refresh_buttons(self):
+        self._show_voice()
         t = self.session.takes
         sending = "send" in self.busy
         self.encode_btn.setText("Encoding…" if "encode" in self.busy else "Encode ▸")
