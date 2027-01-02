@@ -2,7 +2,7 @@
 # only (numpy, scipy, soundfile, pystoi, pesq) plus cc for the C99 contract header check; nothing
 # here builds the codec. It runs when nascosto/ changes, or what it imports or reads:
 # tts/stts_ref.py's symbol table and the corpus clips in docs/samples/v38/. The desktop app
-# (nascosto/studio/) has its own workflow, nascosto-studio.yml. One path per line.
+# (nascosto/studio/) has its own workflow, nascosto-studio.yml. No test reads the Markdown. One path per line.
 name: Nascosto
 on:
   push:
@@ -10,6 +10,7 @@ on:
     paths:
       - 'nascosto/**'
       - '!nascosto/studio/**'
+      - '!nascosto/**.md'
       - 'tts/**'
       - 'docs/samples/v38/**'
       - '.github/workflows/nascosto.yml'
@@ -17,6 +18,7 @@ on:
     paths:
       - 'nascosto/**'
       - '!nascosto/studio/**'
+      - '!nascosto/**.md'
       - 'tts/**'
       - 'docs/samples/v38/**'
       - '.github/workflows/nascosto.yml'
