@@ -16,6 +16,11 @@ on:
       - 'watermark/**'
       - 'docs/samples/nascosto/**'   # recordings of docs/nascosto.html, and the Python that made them
       - 'nascosto/**'
+      - 'docs/nascosto.js'
+      - 'docs/nascosto-worker.js'
+      - 'docs/nascosto.wasm'
+      - 'docs/nascosto-words.npz'
+      - 'docs/nascosto-phones.npz'
       - '.github/workflows/nascosto.yml'
       - '.github/workflows/nascosto-studio.yml'
       - '.github/workflows/watermark.yml'

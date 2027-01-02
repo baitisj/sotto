@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nascosto in your browser</title>
+<meta name="claude:search" content="A working demo of Nascosto, an experimental amateur radio voice mode. Pick or record a voice, type its words, set the noise, tuning error and fading, and watch a receiver in the browser read the words back out of the noise. Steel grey and orange, beside the Nascosto and Voice watermark pages.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="Send words under a voice through a noisy simulated short-wave channel and read them back, all in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* A sibling of nascosto.html: same colours and type. */
+:root {
+  --bg: #eef1f4; --panel: #ffffff; --ink: #15202a; --muted: #56636f; --rule: #d3dae1;
+  --zero: #5b6b7a;       /* an ordinary radio */
+  --one: #c25e00;        /* Nascosto */
+  --one-soft: #fbe9d7; --scope: #f6f8fa; --good: #1f7a4d; --bad: #b23a3a;
+  --sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151b; --panel: #172029; --ink: #e4eaef; --muted: #98a6b3; --rule: #2a3642;
+    --zero: #9fb0c0; --one: #f29a45; --one-soft: #3a2817; --scope: #121a22; --good: #5fc690; --bad: #ec7b7b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151b; --panel: #172029; --ink: #e4eaef; --muted: #98a6b3; --rule: #2a3642;
+  --zero: #9fb0c0; --one: #f29a45; --one-soft: #3a2817; --scope: #121a22; --good: #5fc690; --bad: #ec7b7b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); overflow-x: clip;
+  padding: 2.5rem max(16px, env(safe-area-inset-right, 0px)) 4rem max(16px, env(safe-area-inset-left, 0px));
+}
+main { max-width: 62rem; margin: 0 auto; display: flex; flex-direction: column; gap: 2.5rem; }
+header, section { display: flex; flex-direction: column; gap: 1rem; }
+h1, h2, h3 { font-stretch: 112%; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2.1rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; font-weight: 700; }
+h3 { font-size: 1.02rem; font-weight: 700; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--one); }
+.lede { font-size: 1.12rem; }
+.note { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 1rem 1.1rem 1.1rem; display: flex; flex-direction: column; gap: 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.8rem 1.6rem; align-items: end; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0; margin-bottom: 0.3rem; font-size: 0.86rem; color: var(--muted); }
+button { font: inherit; font-size: 0.95rem; min-height: 44px; border-radius: 7px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); padding: 0.4rem 0.85rem; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--one); outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: default; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font-variant-numeric: tabular-nums; }
+.seg button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.seg button.ord[aria-pressed="true"] { background: var(--zero); border-color: var(--zero); }
+.seg button.nas[aria-pressed="true"] { background: var(--one); border-color: var(--one); }
+#go { background: var(--one); border-color: var(--one); color: var(--panel); font-weight: 600; min-width: 6rem; }
+.scope { position: relative; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--scope); cursor: pointer; }
+.scope canvas { display: block; width: 100%; height: 165px; }
+.head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); left: 0; pointer-events: none; }
+.copies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.copy { background: var(--scope); border: 1px solid var(--rule); border-radius: 10px; padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.copy b.big { font-size: 1.7rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.copy .text { font-size: 0.95rem; }
+.copy.on { border-color: var(--ink); }
+.miss { color: var(--muted); }
+
+ul { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.55rem; max-width: 70ch; }
+footer { color: var(--muted); font-size: 0.86rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+textarea, select { font: inherit; font-size: 16px; width: 100%; border: 1px solid var(--rule); border-radius: 7px; background: var(--scope); color: var(--ink); padding: 0.55rem 0.7rem; }
+textarea { min-height: 5.4rem; resize: vertical; }
+select { min-height: 44px; }
+input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--one); }
+label { font-size: 0.86rem; color: var(--muted); display: flex; flex-direction: column; gap: 0.3rem; }
+label b { color: var(--ink); font-variant-numeric: tabular-nums; }
+textarea:focus-visible, select:focus-visible, input:focus-visible, .file:focus-within { outline: 2px solid var(--one); outline-offset: 2px; }
+.file { position: relative; display: inline-flex; align-items: center; font-size: 0.95rem; color: var(--ink); min-height: 44px; border: 1px solid var(--rule); border-radius: 7px; padding: 0.4rem 0.85rem; cursor: pointer; }
+.file[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.air { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem 1.4rem; align-items: end; }
+.scope canvas { height: 190px; }
+.works { height: 4px; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.works i { display: block; height: 100%; width: 0; background: var(--one); }
+.copy.good { border-color: var(--good); }
+.copy.good b.big { color: var(--good); }
+.copy.bad b.big { color: var(--bad); }
+.stop { color: var(--bad); }
+@media (max-width: 680px) { .copies, .air { grid-template-columns: minmax(0, 1fr); } .scope canvas { height: 140px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Nascosto in your browser</h1>
+    <p class="lede">Give it a voice and the words it says. The sender lays the words under the voice as a faint hiss, the signal goes through a noisy short-wave channel, and a receiver that knows nothing but the format reads the words back.</p>
+    <p class="note">The sender, the receiver and the channel all run on this page, in C compiled to WebAssembly. The channel is simulated.</p>
+  </header>
+
+  <section aria-label="Demo">
+    <div class="panel">
+      <fieldset><legend>Voice</legend><div class="seg" id="voices">
+        <button type="button" id="v-251" aria-pressed="true">Man</button>
+        <button type="button" id="v-3536" aria-pressed="false">Woman</button>
+        <button type="button" id="record" aria-pressed="false">Record yours</button>
+        <span class="file" id="file-box" aria-pressed="false">Open a file<input type="file" id="file" accept="audio/*" aria-label="Open a file"></span>
+      </div></fieldset>
+      <label for="text">The words, sent with the voice<textarea id="text" spellcheck="false"></textarea></label>
+      <div class="air">
+        <label for="snr"><span>Voice against the noise: <b id="snr-now"></b></span><input type="range" id="snr" min="-20" max="10" step="1" value="-10"></label>
+        <label for="offset"><span>Off tune by <b id="offset-now"></b></span><input type="range" id="offset" min="-100" max="100" step="5" value="50"></label>
+        <label for="fading">Fading<select id="fading"><option value="0">none</option><option value="1">slow</option><option value="2">moderate</option><option value="3">fast</option></select></label>
+        <label for="burst">Hiss alone after the voice<select id="burst"><option value="0">none</option><option value="1" selected>1 second</option><option value="2">2 seconds</option></select></label>
+      </div>
+      <div class="row">
+        <button type="button" id="go" disabled>Send and receive</button>
+        <fieldset><legend>Listen to</legend><div class="seg">
+          <button type="button" class="ord" id="play-voice" aria-pressed="false" disabled>The voice</button>
+          <button type="button" class="ord" id="play-air" aria-pressed="false" disabled>What was sent</button>
+          <button type="button" class="nas" id="play-heard" aria-pressed="false" disabled>What the receiver hears</button>
+        </div></fieldset>
+      </div>
+      <div>
+        <div class="works"><i id="bar"></i></div>
+        <p class="note" id="status" role="status">Loading…</p>
+      </div>
+      <div class="scope"><canvas id="spec" role="img" aria-label="Spectrogram of what the receiver hears, 0 to 4 kHz"></canvas><div class="head" id="head" hidden></div></div>
+      <div class="copies">
+        <div class="copy"><h3>Sent</h3><b class="big" id="sent-big">–</b><span class="text" id="sent"></span></div>
+        <div class="copy" id="got-box" aria-live="polite"><h3>Read from the noise</h3><b class="big" id="got-big">–</b><span class="text" id="got"></span></div>
+      </div>
+    </div>
+    <p class="note">The level is the voice's mean power against the noise in 2.4 kHz, as on the <a href="nascosto.html">Nascosto page</a>. Each press makes new noise, so near the limit the same settings can work once and fail the next time. What you record or open stays in your browser.</p>
+  </section>
+
+  <section aria-labelledby="h-not">
+    <h2 id="h-not">What this page leaves out</h2>
+    <ul>
+      <li><b>The rebuilt voice.</b> The full receiver speaks the words again in the talker's voice. Its networks are a 105 MB download and have not been ported. <a href="nascosto.html">Hear it in recordings</a>.</li>
+      <li><b>The speech recognizer.</b> The full sender writes down the words by itself (132 MB). Here you type them.</li>
+      <li><b>The harmonics.</b> The full sender also carries bits in the phase of the voice's harmonics. Here only the hiss does, so without the hiss alone at the end this page can need a stronger signal.</li>
+    </ul>
+  </section>
+
+  <footer><p>Code: <a href="https://github.com/baitisj/sotto/tree/main/nascosto/c">nascosto/c</a>, MIT. Voices: LibriSpeech speakers 251 and 3536 (CC BY 4.0).</p></footer>
+</main>
+
+<script type="module">
+const FS = 16000, LONGEST = 30;
+const CLIPS = {
+  251: "the civilian specialists in other fields and the space force people who had been holding tape lines and making sketches and snapping cameras were all flying to lower syrtis to find out",
+  3536: "sir edward not wholly discouraged by the denial with which dorriforth had with delicacy acquainted him still hoped for a kind reception and was so often at the house of missus horton that lord",
+};
+const $ = (id) => document.getElementById(id);
+const say = (t, bad) => { $("status").textContent = t; $("status").classList.toggle("stop", !!bad); };
+const sound = { voice: null, air: null, heard: null };
+let loaded = false, busy = false, seed = 1, which = "v-251";
+
+/* ---- the sliders ---- */
+const signed = (v) => (v < 0 ? "\u2212" : "") + Math.abs(v);
+function labels() {
+  $("snr-now").textContent = signed(+$("snr").value) + " dB";
+  $("offset-now").textContent = signed(+$("offset").value) + " Hz";
+}
+$("snr").oninput = $("offset").oninput = labels;
+labels();
+
+/* ---- the voice ---- */
+async function decode(buf) {
+  const a = await new OfflineAudioContext(1, 1, FS).decodeAudioData(buf);     // resamples too
+  const x = new Float32Array(Math.min(a.length, LONGEST * FS));
+  for (let c = 0; c < a.numberOfChannels; c++) a.getChannelData(c).subarray(0, x.length).forEach((v, i) => { x[i] += v / a.numberOfChannels; });
+  let top = 0;
+  for (const v of x) top = Math.max(top, Math.abs(v));
+  if (top < 1e-4) throw new Error("there is no sound in it");
+  return x.map((v) => v * 0.5 / top);
+}
+function choose(id, x) {
+  which = id;
+  for (const k of ["v-251", "v-3536", "record", "file-box"]) $(k).setAttribute("aria-pressed", k === id);
+  stop();
+  sound.voice = x;
+  sound.air = sound.heard = null;
+  draw();
+  buttons();
+}
+async function clip(k) {
+  try {
+    const r = await fetch(`samples/v38/librispeech_${k}_${k === 251 ? "m" : "f"}__original16.flac`);
+    if (!r.ok) throw new Error(r.status);
+    const x = await decode(await r.arrayBuffer());
+    $("text").value = CLIPS[k];
+    choose("v-" + k, x);
+  } catch (e) { say("The clip did not load (" + e.message + ").", true); }
+}
+$("v-251").onclick = () => clip(251);
+$("v-3536").onclick = () => clip(3536);
+
+async function own(id, buf) {
+  try {
+    choose(id, await decode(buf));
+    $("text").value = "";
+    $("text").focus();
+    say(`${(sound.voice.length / FS).toFixed(1)} seconds. Type what was said, then send it.`);
+  } catch (e) { say("That could not be read as sound (" + e.message + ").", true); }
+}
+$("file").onchange = async (e) => { const f = e.target.files[0]; e.target.value = ""; if (f) own("file-box", await f.arrayBuffer()); };
+
+let recorder = null;
+$("record").onclick = async () => {
+  if (recorder) return recorder.stop();
+  try {
+    const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true } });
+    const parts = [], r = recorder = new MediaRecorder(mic), limit = setTimeout(() => r.state === "recording" && r.stop(), LONGEST * 1000);
+    r.ondataavailable = (e) => parts.push(e.data);
+    r.onstop = async () => {
+      clearTimeout(limit);
+      recorder = null;
+      mic.getTracks().forEach((t) => t.stop());
+      $("record").textContent = "Record yours";
+      own("record", await new Blob(parts).arrayBuffer());
+    };
+    stop();
+    r.start();
+    $("record").textContent = "Stop";
+    say("Recording. Ten seconds or more is best.");
+  } catch (e) { recorder = null; say("The microphone is not available here. Open a file instead.", true); }
+};
+
+/* ---- playing ---- */
+let audio = null, playing = null;
+function stop() {
+  if (!playing) return;
+  const p = playing;
+  playing = null;
+  p.node.onended = null;
+  p.node.stop();
+  p.button.setAttribute("aria-pressed", "false");
+  $("head").hidden = true;
+}
+for (const k of Object.keys(sound)) $("play-" + k).onclick = () => {
+  const again = playing?.key === k;
+  stop();
+  if (again || !sound[k]) return;
+  audio ??= new AudioContext();
+  audio.resume();
+  const x = sound[k], b = audio.createBuffer(1, x.length, FS), node = audio.createBufferSource(), gain = audio.createGain();
+  let top = 1e-9;
+  for (const v of x) top = Math.max(top, Math.abs(v));
+  gain.gain.value = 0.7 / top;
+  b.copyToChannel(x, 0);
+  node.buffer = b;
+  node.connect(gain).connect(audio.destination);
+  node.onended = stop;
+  const p = playing = { key: k, node, button: $("play-" + k), t0: audio.currentTime };
+  node.start();
+  p.button.setAttribute("aria-pressed", "true");
+  $("head").hidden = false;
+  const long = (sound.heard ?? x).length / FS;
+  (function move() {
+    if (playing !== p) return;
+    $("head").style.left = Math.min(100, 100 * (audio.currentTime - p.t0) / long) + "%";
+    requestAnimationFrame(move);
+  })();
+};
+
+/* ---- the spectrogram ---- */
+function fft(re, im) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let b = n >> 1;
+    for (; j & b; b >>= 1) j ^= b;
+    j ^= b;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let m = 2; m <= n; m *= 2)
+    for (let k = 0; k < m / 2; k++) {
+      const c = Math.cos(2 * Math.PI * k / m), s = -Math.sin(2 * Math.PI * k / m);
+      for (let i = k; i < n; i += m) {
+        const j = i + m / 2, a = re[j] * c - im[j] * s, b = re[j] * s + im[j] * c;
+        re[j] = re[i] - a; im[j] = im[i] - b; re[i] += a; im[i] += b;
+      }
+    }
+}
+function draw() {
+  const cv = $("spec"), w = cv.width = Math.max(1, cv.clientWidth), N = 512, h = cv.height = N / 4, g = cv.getContext("2d", { willReadFrequently: true });
+  const x = sound.heard ?? sound.voice;
+  if (!x) return;
+  const css = getComputedStyle(cv), rgb = (v) => { g.fillStyle = css.getPropertyValue(v); g.fillRect(0, 0, 1, 1); return g.getImageData(0, 0, 1, 1).data; };
+  const from = rgb("--scope"), to = rgb("--ink"), img = g.createImageData(w, h), all = new Float32Array(w * h);
+  for (let c = 0; c < w; c++) {
+    const at = Math.round(c / w * (x.length - N)), re = new Float32Array(N), im = new Float32Array(N);
+    for (let i = 0; i < N; i++) re[i] = (x[at + i] || 0) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+    fft(re, im);
+    for (let k = 0; k < h; k++) all[(h - 1 - k) * w + c] = 10 * Math.log10(re[k] ** 2 + im[k] ** 2 + 1e-9);
+  }
+  const top = all.slice().sort()[Math.floor(all.length * 0.995)];
+  all.forEach((v, i) => {
+    const a = Math.min(1, Math.max(0, (v - top + 45) / 45)) ** 1.5;
+    for (let c = 0; c < 3; c++) img.data[4 * i + c] = from[c] + (to[c] - from[c]) * a;
+    img.data[4 * i + 3] = 255;
+  });
+  g.putImageData(img, 0, 0);
+}
+const resized = new ResizeObserver(draw);
+resized.observe($("spec"));
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+
+/* ---- sending and receiving ---- */
+const worker = new Worker("nascosto-worker.js", { type: "module" });
+const bar = (v) => { $("bar").style.width = 100 * v + "%"; };
+function buttons() {
+  $("go").disabled = !loaded || busy || !sound.voice;
+  for (const k of Object.keys(sound)) $("play-" + k).disabled = !sound[k];
+}
+function verdict(kind, big, text) {
+  $("got-box").className = "copy " + kind;
+  $("got-big").textContent = big;
+  $("got").textContent = text;
+}
+function go() {
+  const text = $("text").value.trim();
+  if (!text) { say("Type the words first.", true); return $("text").focus(); }
+  busy = true;
+  stop();
+  buttons();
+  bar(0);
+  say("Sending…");
+  verdict("", "…", "");
+  worker.postMessage({
+    voice: sound.voice,
+    text,
+    burst: +$("burst").value,
+    channel: { snr: +$("snr").value, offset: +$("offset").value, fading: +$("fading").value, seed: seed++ },
+  });
+}
+$("go").onclick = go;
+
+worker.onerror = (e) => { busy = false; say("The WebAssembly did not start (" + (e.message || "worker error") + ").", true); };
+worker.onmessage = ({ data: m }) => {
+  if (m.failed) { busy = false; buttons(); verdict("", "–", ""); return say("It stopped: " + m.failed + ".", true); }
+  if (m.loading !== undefined) { bar(m.loading); return loaded || say(`Loading the word tables (9 MB), ${Math.round(100 * m.loading)}%`); }
+  if (m.reading !== undefined) return bar(m.reading);
+  if (m.ready) {
+    loaded = true;
+    bar(0);
+    say("Ready.");
+    buttons();
+    return first();
+  }
+  if (m.heard) {
+    sound.heard = m.heard;
+    sound.air = m.air;
+    draw();
+    buttons();
+    $("sent-big").textContent = m.bytes + " bytes";
+    $("sent").textContent = m.sent + (m.skipped ? ` (left out: ${m.skipped})` : "");
+    return say("Receiving: looking for the signal, then reading it…");
+  }
+  busy = false;
+  buttons();
+  bar(0);
+  if (m.tooLong) {
+    verdict("bad", "Not sent", "");
+    return say(`These words take ${m.bytes} bytes, too many for a recording this short. Use fewer words, a longer recording, or hiss alone after the voice.`, true);
+  }
+  const how = `off tune by ${signed(m.offset.toFixed(1))} Hz, read in ${m.seconds.toFixed(1)} s`;
+  if (m.whole) {
+    verdict("good", m.words === m.sent ? "Every word" : "Arrived, but different", m.words ?? "");
+    say(`The receiver found the signal by itself: ${how}.`);
+  } else {
+    verdict("bad", "Nothing", m.locked ? "The signal is there, but the noise ate too much of the message, and the receiver does not guess." : "No signal found.");
+    say(m.locked ? `The receiver found the signal (${how}), but the message did not pass its checksum.` : "The receiver found no signal.");
+  }
+};
+let begun = false;
+function first() {                                             // once both the clip and the tables are here
+  if (begun || !loaded || !sound.voice || which !== "v-251") return;
+  begun = true;
+  go();
+}
+clip(251).then(first);
+</script>
+</body>
+</html>
