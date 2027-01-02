@@ -106,3 +106,7 @@ python3 -m pytest -v nascosto/tests/test_contracts.py
 ## License
 
 MIT (matching Sotto).
+
+## In C, and in a browser
+
+[nascosto/c](c/README.md) has the word codec and the hiss link in C, and [docs/nascosto-demo.html](../docs/nascosto-demo.html) runs them as WebAssembly.

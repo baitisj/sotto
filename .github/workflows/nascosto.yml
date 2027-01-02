@@ -1,6 +1,7 @@
 # Nascosto (nascosto/, SPEC.md there): Python reference components and their unit gates. Python
-# only (numpy, scipy, soundfile, pystoi, pesq) plus cc for the C99 contract header check; nothing
-# here builds the codec. It runs when nascosto/ changes, or what it imports or reads:
+# only (numpy, scipy, soundfile, pystoi, pesq) plus cc for the C99 contract header check and the C
+# port (nascosto/c, on c/kissfft), and node for its WebAssembly build in docs/; nothing here builds
+# the codec. It runs when nascosto/ changes, or what it imports or reads:
 # tts/stts_ref.py's symbol table and the corpus clips in docs/samples/v38/. The desktop app
 # (nascosto/studio/) has its own workflow, nascosto-studio.yml. One path per line.
 name: Nascosto
@@ -12,6 +13,11 @@ on:
       - '!nascosto/studio/**'
       - 'tts/**'
       - 'docs/samples/v38/**'
+      - 'docs/nascosto.js'
+      - 'docs/nascosto.wasm'
+      - 'docs/nascosto-words.npz'
+      - 'docs/nascosto-phones.npz'
+      - 'c/kissfft/**'
       - '.github/workflows/nascosto.yml'
   pull_request:
     paths:
@@ -19,6 +25,11 @@ on:
       - '!nascosto/studio/**'
       - 'tts/**'
       - 'docs/samples/v38/**'
+      - 'docs/nascosto.js'
+      - 'docs/nascosto.wasm'
+      - 'docs/nascosto-words.npz'
+      - 'docs/nascosto-phones.npz'
+      - 'c/kissfft/**'
       - '.github/workflows/nascosto.yml'
 
 jobs:
@@ -29,6 +40,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - name: Python packages
         run: |
           pip install \
@@ -41,3 +55,21 @@ jobs:
             pytest-xdist
       - name: unit gates
         run: python -m pytest -q -n auto --dist loadgroup --durations=10 nascosto/tests
+
+  # docs/nascosto.wasm and its tables are what the sources give (make -C nascosto/c install)
+  wasm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang for WebAssembly
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            clang \
+            lld \
+            wasi-libc \
+            libclang-rt-18-dev-wasm32
+      - name: the committed build is fresh
+        run: |
+          make -C nascosto/c install
+          git diff --exit-code --stat -- docs
