@@ -14,6 +14,7 @@ on:
     # One path per line.
     paths-ignore:
       - 'watermark/**'
+      - 'docs/samples/nascosto/**'   # recordings of docs/nascosto.html, and the Python that made them
       - 'nascosto/**'
       - '.github/workflows/nascosto.yml'
       - '.github/workflows/nascosto-studio.yml'

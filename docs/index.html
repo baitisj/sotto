@@ -59,7 +59,7 @@
   table.cmp th { color: var(--muted); font-weight: 600; font-size: 0.88rem; }
   table.cmp td.num { text-align: right; font-variant-numeric: tabular-nums; }
   table.cmp tr.best td { background: var(--accent-soft); }
-  .pages { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 18px 0 10px; }
+  .pages { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 18px 0 10px; }
   .tile { display: flex; flex-direction: column; gap: 3px; padding: 11px 13px 12px; background: var(--card); border: 1px solid var(--line);
           border-radius: 10px; color: var(--fg); text-decoration: none; min-width: 0; transition: border-color 0.12s; }
   .tile:hover { border-color: var(--accent); }
@@ -86,7 +86,8 @@
   <nav class="pages" aria-label="sotto pages">
     <a class="tile" href="progressive.html"><span class="kind">Demo</span><b>Progressive sotto</b><span>A clip arrives in scans like a progressive JPEG. Squeeze the link and hear what has arrived.</span></a>
     <a class="tile" href="tts.html"><span class="kind">Demo</span><b>sotto-tts</b><span>Type anything and hear it spoken at 1200 bit/s, from a 37 KB table of sound pairs.</span></a>
-    <a class="tile" href="watermark.html"><span class="kind new">New</span><b>Voice watermark</b><span>A callsign in the phase of the voice's harmonics, decoded after a repeater as it plays.</span></a>
+    <a class="tile" href="watermark.html"><span class="kind">Demo</span><b>Voice watermark</b><span>A callsign in the phase of the voice's harmonics, decoded after a repeater as it plays.</span></a>
+    <a class="tile" href="nascosto.html"><span class="kind new">New</span><b>Nascosto</b><span>A sideband voice that carries its own words, rebuilt from 15 dB under the noise. Simulated.</span></a>
     <a class="tile" href="fusotto.html"><span class="kind">Manifesto</span><b>FuSotto</b><span>sotto inside standard C4FM, DMR and M17 frames, on unmodified handhelds.</span></a>
     <a class="tile" href="course/"><span class="kind">Course</span><b>How sotto works</b><span>Pitch, envelopes, quantization, synthesis and the radio link, for high-school students.</span></a>
     <a class="tile" href="tts-course/"><span class="kind">Course</span><b>How sotto-tts talks</b><span>From letters to sounds to sotto frames, step by step.</span></a>

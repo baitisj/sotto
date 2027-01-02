@@ -38,6 +38,10 @@ The page's Part 1 decodes sotto v3.8 in the browser, so `v38/` holds bitstreams,
 
 Part 2 of the page (more voices, no radio channel) uses `librispeech_<speaker>_<sex>__No_radio_channel.bit` and its Codec 2 and original16 files: the 8 LibriSpeech dev-clean speakers held out of codebook training (`tools/clean_corpus.py`), the same 12 s clips as the 8 kHz test set. Decode one with `c/sotto_dec -16 X.bit out.raw X.good` (16 kHz raw). Made by `tools/render_page_v38.py`; scores in `docs/results/page_v38.json`. The older `encoder/...__sotto_v36.flac` files are kept for reference.
 
+## Nascosto (`nascosto/`)
+
+`docs/nascosto.html` plays these. `nascosto/<voice>_<level>_received.mp3` is the marked voice, with a one-second burst, as an ordinary sideband radio hears it at that level (dB, voice over noise), and `..._decoded.mp3` what the Nascosto receiver makes of the same signal. `_sent` is the marked voice before the channel and `_original` the recording. `page.json` has the word errors, over eight voices. All simulated, one set of noise; `nascosto/render.py` makes everything in the folder.
+
 ## Sources
 
 - `male_ve9qrp_15s`: 15 s from `ve9qrp.raw` in the Codec 2 repository (`codec/codec2/raw/`, LGPL-2.1).

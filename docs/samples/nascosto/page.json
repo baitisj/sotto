@@ -1,0 +1,279 @@
+{
+ "curve": [
+  {
+   "burst_s": 1,
+   "db": 0,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 23.1,
+   "wrong_decoded": 7.1,
+   "stoi_plain": 0.531,
+   "stoi_decoded": 0.803
+  },
+  {
+   "burst_s": 1,
+   "db": -3,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 65.1,
+   "wrong_decoded": 7.8,
+   "stoi_plain": 0.486,
+   "stoi_decoded": 0.771
+  },
+  {
+   "burst_s": 1,
+   "db": -6,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 96.8,
+   "wrong_decoded": 7.8,
+   "stoi_plain": 0.443,
+   "stoi_decoded": 0.713
+  },
+  {
+   "burst_s": 1,
+   "db": -9,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 100.0,
+   "wrong_decoded": 8.2,
+   "stoi_plain": 0.406,
+   "stoi_decoded": 0.607
+  },
+  {
+   "burst_s": 1,
+   "db": -12,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 100.0,
+   "wrong_decoded": 7.8,
+   "stoi_plain": 0.378,
+   "stoi_decoded": 0.463
+  },
+  {
+   "burst_s": 1,
+   "db": -15,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 100.0,
+   "wrong_decoded": 10.3,
+   "stoi_plain": 0.359,
+   "stoi_decoded": 0.31
+  },
+  {
+   "burst_s": 1,
+   "db": -18,
+   "messages": 8,
+   "whole": 0,
+   "wrong_plain": 100.0,
+   "wrong_decoded": 100.0,
+   "stoi_plain": 0.347,
+   "stoi_decoded": 0.347
+  },
+  {
+   "burst_s": 0,
+   "db": 3,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 12.8,
+   "wrong_decoded": 5.0,
+   "stoi_plain": 0.572,
+   "stoi_decoded": 0.819
+  },
+  {
+   "burst_s": 0,
+   "db": 0,
+   "messages": 8,
+   "whole": 8,
+   "wrong_plain": 28.1,
+   "wrong_decoded": 6.8,
+   "stoi_plain": 0.531,
+   "stoi_decoded": 0.802
+  },
+  {
+   "burst_s": 0,
+   "db": -3,
+   "messages": 8,
+   "whole": 7,
+   "wrong_plain": 63.0,
+   "wrong_decoded": 19.2,
+   "stoi_plain": 0.487,
+   "stoi_decoded": 0.739
+  },
+  {
+   "burst_s": 0,
+   "db": -6,
+   "messages": 8,
+   "whole": 2,
+   "wrong_plain": 95.0,
+   "wrong_decoded": 72.2,
+   "stoi_plain": 0.444,
+   "stoi_decoded": 0.518
+  },
+  {
+   "burst_s": 0,
+   "db": -9,
+   "messages": 8,
+   "whole": 0,
+   "wrong_plain": 100.0,
+   "wrong_decoded": 100.0,
+   "stoi_plain": 0.407,
+   "stoi_decoded": 0.407
+  }
+ ],
+ "levels": [
+  0,
+  -3,
+  -6,
+  -9,
+  -12,
+  -15,
+  -18
+ ],
+ "sent_s": {
+  "libri_251_m": 13.07,
+  "libri_3536_f": 13.07
+ },
+ "listen": [
+  {
+   "clip": "libri_251_m",
+   "db": 0,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 2,
+   "errors_decoded": 2,
+   "text_plain": "The civilian specialists in other fields and the Space Force people who had been holding tape lines and making sketches and snapping cameras were all flying for Lower Circus to find out.",
+   "text_decoded": "The civilian specialists in other fields, and the Space Force people who had been holding tape lines, and making sketches and snapping cameras, were all flying to Lower Sirches to find out how."
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": 0,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 4,
+   "errors_decoded": 2,
+   "text_plain": "Sir Edward, not wholly discouraged by the denial with which Dornford had delicacy acquainted him, still hoped for a kind reception and was so often at the house of Mrs. Courtney that Lord",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Dorforth had, with delicacy, acquainted him, still hoped for a kind reception, and was so often at the house of Mrs Horton, that Lord"
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -3,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 9,
+   "errors_decoded": 2,
+   "text_plain": "The civilian specialists and other field and the Space Force people who have been holding tape lines and making sections and smacking cameras were off on the lower surface to find out",
+   "text_decoded": "The civilian specialists in other fields, and the Space Force people who had been holding tape lines, and making sketches and snapping cameras, were all flying to Lower Circus to find out how."
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -3,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 22,
+   "errors_decoded": 2,
+   "text_plain": "Sir Edward, not wholly discouraged by the denial which the Joint South Pass and delicacy attains to him, still holds some kind of thing and so often said to have been curtained by",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Dorforth had with delicacy acquainted him, still hoped for a kind reception, and was so often at the house of Mrs. Horton, that Lord"
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -6,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 32,
+   "errors_decoded": 2,
+   "text_plain": "",
+   "text_decoded": "The civilian specialists in other fields, and the Space Force people who had been holding tape lines, and making sketches and snapping cameras, were all flying to Lower Cyrus to find out how."
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -6,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 34,
+   "errors_decoded": 3,
+   "text_plain": "",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Dorforth had with delicacy acquainted him, still hoped for a kind reception, and was so often at the house of Mrs Horton, that Lour"
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -9,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 32,
+   "errors_decoded": 2,
+   "text_plain": "",
+   "text_decoded": "The civilian specialists in other fields, and the Space Force people who had been holding tape lines, and making sketches and snapping cameras, were all flying to Lower Cesirdas to find out how."
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -9,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 34,
+   "errors_decoded": 3,
+   "text_plain": "",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Dorforth had with delicacy acquainted him, still hoped for a kind reception, and was so often at the house of Mrs. Horton that Lord Froham."
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -12,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 32,
+   "errors_decoded": 2,
+   "text_plain": "",
+   "text_decoded": "The civilian specialists in other fields and the Space Force people who had been holding tape lines and making sketches and snapping cameras were all flying to lower Syrdus to find out how."
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -12,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 34,
+   "errors_decoded": 5,
+   "text_plain": "",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Dorforth had with delicacy acquainted him, still hoped for a kind reception. It was often at the house of Mrs. Horton that Lord Fraud."
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -15,
+   "whole": true,
+   "words": 32,
+   "errors_plain": 32,
+   "errors_decoded": 2,
+   "text_plain": "",
+   "text_decoded": "the civilian specialists in other fields and the Space Force people who had been holding tape lines and making sketches and snapping cameras were all flying to Lower Sirdus to find out how"
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -15,
+   "whole": true,
+   "words": 34,
+   "errors_plain": 34,
+   "errors_decoded": 3,
+   "text_plain": "",
+   "text_decoded": "Sir Edward, not wholly discouraged by the denial with which Doriforth had, with delicacy, acquainted him, still hoped for a kind reception, and was so often at the house of Mrs. Horton that Lord Frog."
+  },
+  {
+   "clip": "libri_251_m",
+   "db": -18,
+   "whole": false,
+   "words": 32,
+   "errors_plain": 32,
+   "errors_decoded": 32,
+   "text_plain": "",
+   "text_decoded": ""
+  },
+  {
+   "clip": "libri_3536_f",
+   "db": -18,
+   "whole": false,
+   "words": 34,
+   "errors_plain": 34,
+   "errors_decoded": 34,
+   "text_plain": "",
+   "text_decoded": ""
+  }
+ ]
+}
