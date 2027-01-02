@@ -323,6 +323,22 @@ def test_neural_voice_switch(win):
     assert win.session.settings.codec.neural is True
 
 
+def test_badges_name_the_voice(win):
+    def badge(key):
+        return win.rows[key].badge.text()
+    assert badge("synth") == "Decode will use: Neural voice" and badge("boosted") == ""
+    win.session.takes["synth"] = Take(np.zeros(1600, np.float32), "synth", {"voice": "neural"})
+    win.session.takes["boosted"] = Take(np.zeros(1600, np.float32), "boosted", {"voice": "neural", "spoken": True})
+    win._show_take("synth")
+    assert badge("synth") == "Neural voice" and badge("boosted") == "Neural voice"
+    win.neural_box.setChecked(False)                     # the take stays what it was; the next one won't be
+    assert badge("synth") == "Neural voice (next Decode: C6 synthesizer)"
+    win.session.takes["boosted"].info["spoken"] = False
+    win.session.takes["synth"] = None
+    win._show_take("synth")
+    assert badge("synth") == "Decode will use: C6 synthesizer" and badge("boosted") == "Received audio, as it came"
+
+
 def test_synthesizer_and_boosted_are_separate_takes(app, win, monkeypatch):
     from nascosto.studio.codec import DecodeResult
     got = [
