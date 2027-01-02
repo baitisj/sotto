@@ -11,6 +11,7 @@ on:
     # Nor is any Markdown (READMEs, docs/*.md, the course, CHANGELOG.md): no build or test reads it.
     # nascosto/ is Python that builds on nothing here; it has its own workflows (nascosto.yml,
     # nascosto-studio.yml), and so does watermark/ (watermark.yml): editing those leaves this one be.
+    # docs/samples/nascosto/ is the recordings of docs/nascosto.html and the Python that made them.
     # One path per line.
     paths-ignore:
       - 'watermark/**'
@@ -22,6 +23,7 @@ on:
       - 'docs/*.html'
       - 'docs/watermark.js'
       - 'docs/watermark.wasm'
+      - 'docs/samples/nascosto/**'
 
 jobs:
   # The wasm and M4 jobs build nothing of the slim encoder (c/fixed/sotto_fx_slim.c and its

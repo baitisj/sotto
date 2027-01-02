@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Nascosto</title>
+<meta name="claude:search" content="An explainer about Nascosto, an experimental amateur radio voice mode that sends the words along with an ordinary sideband voice. Pick a voice and a noise level, listen as an ordinary radio and as a Nascosto receiver, watch the spectrogram and compare the words each one got. Steel grey and orange, a follow-up to the Voice watermark page.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="description" content="An ordinary sideband voice that carries its own words. Listen to the same transmission on an ordinary radio and on a Nascosto receiver, down to 15 dB under the noise, in simulation.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* A sibling of watermark.html: same colours and type. The listening console is the hero. */
+:root {
+  --bg: #eef1f4; --panel: #ffffff; --ink: #15202a; --muted: #56636f; --rule: #d3dae1;
+  --zero: #5b6b7a;       /* an ordinary radio */
+  --one: #c25e00;        /* Nascosto */
+  --one-soft: #fbe9d7; --scope: #f6f8fa; --good: #1f7a4d; --bad: #b23a3a;
+  --sans: "Archivo", "Helvetica Neue", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f151b; --panel: #172029; --ink: #e4eaef; --muted: #98a6b3; --rule: #2a3642;
+    --zero: #9fb0c0; --one: #f29a45; --one-soft: #3a2817; --scope: #121a22; --good: #5fc690; --bad: #ec7b7b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f151b; --panel: #172029; --ink: #e4eaef; --muted: #98a6b3; --rule: #2a3642;
+  --zero: #9fb0c0; --one: #f29a45; --one-soft: #3a2817; --scope: #121a22; --good: #5fc690; --bad: #ec7b7b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; min-width: 0; }
+body {
+  margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 var(--sans); overflow-x: clip;
+  padding: 2.5rem max(16px, env(safe-area-inset-right, 0px)) 4rem max(16px, env(safe-area-inset-left, 0px));
+}
+main { max-width: 62rem; margin: 0 auto; display: flex; flex-direction: column; gap: 3rem; }
+header, section { display: flex; flex-direction: column; gap: 1rem; }
+h1, h2, h3 { font-stretch: 112%; text-wrap: balance; margin: 0; line-height: 1.15; }
+h1 { font-size: clamp(2.1rem, 5vw, 3rem); font-weight: 800; letter-spacing: -0.01em; }
+h2 { font-size: 1.45rem; font-weight: 700; }
+h3 { font-size: 1.02rem; font-weight: 700; }
+p { margin: 0; max-width: 68ch; }
+a { color: var(--one); }
+.lede { font-size: 1.12rem; }
+.note { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--mono); font-size: 0.88em; overflow-wrap: anywhere; }
+
+.panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 1rem 1.1rem 1.1rem; display: flex; flex-direction: column; gap: 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: 0.8rem 1.6rem; align-items: end; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0; margin-bottom: 0.3rem; font-size: 0.86rem; color: var(--muted); }
+button { font: inherit; font-size: 0.95rem; min-height: 44px; border-radius: 7px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); padding: 0.4rem 0.85rem; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--one); outline-offset: 2px; }
+button:disabled { opacity: 0.5; cursor: default; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { font-variant-numeric: tabular-nums; }
+.seg button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.seg button.ord[aria-pressed="true"] { background: var(--zero); border-color: var(--zero); }
+.seg button.nas[aria-pressed="true"] { background: var(--one); border-color: var(--one); }
+#play { background: var(--one); border-color: var(--one); color: var(--panel); font-weight: 600; min-width: 6rem; }
+.scope { position: relative; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--scope); cursor: pointer; }
+.scope canvas { display: block; width: 100%; height: 165px; }
+.scope canvas + canvas { border-top: 2px solid var(--panel); }
+.head { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); left: 0; pointer-events: none; }
+.parts { display: flex; gap: 2px; font-size: 0.82rem; color: var(--muted); line-height: 1.3; }
+.parts span { border-top: 3px solid var(--rule); padding-top: 4px; }
+.parts span:last-child { border-color: var(--one); color: var(--ink); overflow: visible; white-space: nowrap; direction: rtl; }
+.copies { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.copy { background: var(--scope); border: 1px solid var(--rule); border-radius: 10px; padding: 0.8rem 1rem; display: flex; flex-direction: column; gap: 0.35rem; }
+.copy b.big { font-size: 1.7rem; line-height: 1.1; font-weight: 700; font-variant-numeric: tabular-nums; }
+.copy .text { font-size: 0.95rem; }
+.copy.on { border-color: var(--ink); }
+.miss { color: var(--muted); }
+
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 320px; }
+.chart text { font: 13px var(--sans); fill: var(--muted); }
+.chart text.name { fill: var(--ink); font-weight: 600; }
+.tip { position: absolute; top: 6px; background: var(--panel); border: 1px solid var(--rule); border-radius: 8px; padding: 0.45rem 0.65rem; font-size: 0.85rem; pointer-events: none; line-height: 1.45; box-shadow: 0 2px 10px rgb(0 0 0 / 0.12); }
+.tip b { font-variant-numeric: tabular-nums; }
+.tip i { display: inline-block; width: 14px; height: 0; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 0.93rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.75rem 0.5rem 0; border-bottom: 1px solid var(--rule); }
+thead th { font-size: 0.86rem; color: var(--muted); font-weight: 600; }
+tbody tr:last-child > * { border-bottom: 0; }
+table.num td, table.num th { text-align: right; font-variant-numeric: tabular-nums; }
+summary { cursor: pointer; padding: 0.4rem 0; }
+
+.need { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.5rem 2rem; }
+.bar { display: grid; grid-template-columns: 1fr auto; gap: 2px 0.6rem; font-size: 0.93rem; margin-top: 0.7rem; }
+.bar b { font-variant-numeric: tabular-nums; }
+.track { grid-column: 1 / -1; position: relative; height: 16px; }
+.fill { height: 100%; background: var(--zero); border-radius: 0 4px 4px 0; }
+.fill.o { background: var(--one); }
+.mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--ink); }
+.cap { font-size: 0.86rem; color: var(--muted); margin-top: 0.6rem; }
+
+ol.steps { list-style: none; counter-reset: s; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.3rem 2rem; }
+ol.steps li { display: flex; flex-direction: column; gap: 0.3rem; }
+ul { margin: 0; padding-left: 1.2rem; display: flex; flex-direction: column; gap: 0.55rem; max-width: 70ch; }
+footer { color: var(--muted); font-size: 0.86rem; border-top: 1px solid var(--rule); padding-top: 1rem; }
+footer p { max-width: none; }
+@media (max-width: 680px) {
+  .copies, .need, ol.steps { grid-template-columns: minmax(0, 1fr); }
+  .scope canvas { height: 125px; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Nascosto: a voice that carries its own words</h1>
+    <p class="lede">The <a href="watermark.html">voice watermark</a> put a callsign into the phase of a talker's harmonics. Nascosto goes on from there and sends what the talker is saying: a few dozen bytes of text, laid into an ordinary sideband voice. Any radio plays the voice. A receiver that knows the format also reads the words back out of the noise and uses them to rebuild the voice.</p>
+    <p class="note">Everything here is simulated. Nascosto has not been on the air yet.</p>
+  </header>
+
+  <section aria-labelledby="h-listen">
+    <h2 id="h-listen">One transmission, two radios</h2>
+    <div class="panel">
+      <div class="row">
+        <fieldset><legend>Voice</legend><div class="seg" id="voices"></div></fieldset>
+        <fieldset><legend>Voice level against the noise, in dB</legend><div class="seg" id="levels"></div></fieldset>
+      </div>
+      <div class="row">
+        <button type="button" id="play" disabled>Play</button>
+        <fieldset><legend>Listen to</legend><div class="seg" id="hear"></div></fieldset>
+      </div>
+      <div>
+        <div class="scope" id="scope"><canvas id="spec-a" role="img" aria-label="Spectrogram of the signal an ordinary radio plays, 0 to 4 kHz"></canvas><canvas id="spec-b" role="img" aria-label="Spectrogram of what the Nascosto receiver makes of it"></canvas><div class="head" id="head"></div></div>
+        <div class="parts" aria-hidden="true"><span style="flex:12">the voice, 12 seconds</span><span style="flex:1.07">burst, 1 second</span></div>
+      </div>
+      <div class="copies">
+        <div class="copy" id="c-plain"><h3>Ordinary radio</h3><b class="big"></b><span class="text"></span></div>
+        <div class="copy" id="c-nas"><h3>Nascosto receiver</h3><b class="big"></b><span class="text"></span></div>
+      </div>
+      <p class="note" id="status" role="status">Loading…</p>
+    </div>
+    <p class="note">Both radios get the same signal, 50 Hz off tune and through crystal filters. The words are what a speech recognizer (Parakeet) wrote down for each. The clips stop after 12 seconds, often in the middle of a word. One set of noise for each, none picked by ear.</p>
+  </section>
+
+  <section aria-labelledby="h-curve">
+    <h2 id="h-curve">At −15 dB, nine words in ten still arrive</h2>
+    <p>On an ordinary radio nearly a quarter of the words are wrong at 0 dB, and at −6 dB hardly one is left. With the burst, every one of 48 messages arrived whole from 0 down to −15 dB, and 7 to 10% of the words were wrong. At −18 dB none arrived. Without the burst the reach ends between −3 and −6 dB. The words hold out better than the voice does: near −15 dB the words are still there, but they sound less and less like the talker.</p>
+    <div class="panel"><div class="chart" id="chart"><svg role="img" aria-label="Words wrong in percent against the level of the voice. The table below has the numbers."></svg><div class="tip" hidden></div></div>
+      <details><summary>The numbers</summary><div class="scroll"><table class="num" id="numbers"></table></div></details>
+    </div>
+    <p class="note">Eight LibriSpeech voices, 281 words a point, one set of noise, so a few points up or down may be chance. Level is the voice's mean power over the noise in 2.4 kHz, with the burst not counted. The voice is compressed before it is sent, for both radios.</p>
+  </section>
+
+  <section aria-labelledby="h-more">
+    <h2 id="h-more">A callsign was easy. A sentence wasn't.</h2>
+    <div class="scroll"><table>
+      <thead><tr><th></th><th>Voice watermark</th><th>Nascosto</th></tr></thead>
+      <tbody>
+        <tr><th>Made for</th><td>FM through a repeater</td><td>Weak sideband (SSB) signals</td></tr>
+        <tr><th>Carries</th><td>A callsign and a one-byte tone, 7 bytes, over and over</td><td>The talker's words, about 45 bytes for 12 seconds, once</td></tr>
+        <tr><th>Carried by</th><td>The phase of the odd harmonics, each against its two neighbours</td><td>The phase of every harmonic from 600 to 2700 Hz against the one below it, a quiet hiss, and a burst if you ask for it</td></tr>
+        <tr><th>Gives you</th><td>Who is talking</td><td>The voice back, clean, when it was lost in noise</td></tr>
+      </tbody>
+    </table></div>
+    <p>Phase alone couldn't do it. Only the vowels have harmonics to turn, and noise eats the high ones first. So Nascosto adds a second carrier: 75 faint tones that together sound like hiss. It rises and falls with the voice, and it also works where there is no vowel. Under about −4 dB even that runs out, because the hiss has to stay quieter than the voice. The answer there is a burst: the same hiss by itself for one second after the last word, as loud as the voice's peaks.</p>
+    <div class="panel need">
+      <div id="need-0"><h3>At 0 dB, bits per second</h3></div>
+      <div id="need-9"><h3>At −9 dB, bits for a whole clip</h3></div>
+    </div>
+    <p class="note">The line is what a message needs. Left: an estimate of what each carrier could bring, from the day the hiss was chosen. Right: measured on three clips.</p>
+  </section>
+
+  <section aria-labelledby="h-how">
+    <h2 id="h-how">From microphone to loudspeaker</h2>
+    <ol class="steps">
+      <li><h3>Hear the words</h3><p>A speech recognizer at the sender writes down what is said. A table of which words follow which packs it to about 11 bits a word.</p></li>
+      <li><h3>Protect them</h3><p>A polar code spreads each message over the whole clip, with a checksum. A message counts only if all of it arrives. None of 288 test messages came through wrong.</p></li>
+      <li><h3>Lay them into the voice</h3><p>The voice is levelled and compressed, its harmonics are turned, and the hiss goes under it. It is still a voice, and goes into any sideband transmitter as audio.</p></li>
+      <li><h3>Find the signal</h3><p>One in five of the hiss's symbols is known beforehand. They give the receiver the tuning error, the timing and the filters' bend, even through mild fading.</p></li>
+      <li><h3>Put each sound in its place</h3><p>The message has no timing in it, to save bits. A small network compares the noisy audio with the phonemes of this very sentence and finds where each one was said.</p></li>
+      <li><h3>Speak</h3><p>Two more networks make clean speech from the noisy audio and the words together. Pitch and tone come from the talker wherever they can still be heard, so it sounds like that person. The weaker the signal, the more it is a guess at the voice, but not at the words.</p></li>
+    </ol>
+  </section>
+
+  <section aria-labelledby="h-open">
+    <h2 id="h-open">Nothing in it is secret</h2>
+    <p>The name is Italian for "hidden", and it means only that the extra signal keeps out of the way of people with ordinary radios. What it carries is the same words the voice is saying, in a <a href="https://github.com/baitisj/sotto/blob/main/nascosto/SPEC.md">published format</a> with no encryption. Anyone can decode it with the code linked below.</p>
+  </section>
+
+  <section aria-labelledby="h-limits">
+    <h2 id="h-limits">What it can't do yet</h2>
+    <ul>
+      <li><b>Be tried on a real radio.</b> The numbers come from a simulated channel. A real transmitter's level control may well turn the burst down.</li>
+      <li><b>Go unheard.</b> With the hiss, the voice sounds noisier on an ordinary radio when the signal is strong: 1.7 points of PESQ against a goal of 0.25. The words stay as clear. Everyone hears the burst. It is off unless the sender turns it on.</li>
+      <li><b>Arrive in part.</b> If a message doesn't come through whole, you hear the plain signal. In mild fading with the burst, 15 of 16 messages got through at −9 and at −12 dB. The one lost lay in a fade longer than the burst.</li>
+      <li><b>Correct the sender's recognizer.</b> If it mishears a name, the receiver says the wrong name clearly. Listen for callsigns in the plain signal too.</li>
+      <li><b>Run on a handheld, or live.</b> Today it is Python on a desktop computer, one finished recording at a time, with about 240 MB of networks to download.</li>
+    </ul>
+  </section>
+
+  <section aria-labelledby="h-try">
+    <h2 id="h-try">Try it</h2>
+    <p><a href="https://github.com/baitisj/sotto/tree/main/nascosto/studio">Nascosto Studio</a> is the desktop app: record yourself, encode, send it through the simulated channel or to a radio, and decode. The <a href="https://github.com/baitisj/sotto/blob/main/nascosto/pipeline/README.md">measurements</a>, including the ones it fails, are in the same folder, and so is <a href="https://github.com/baitisj/sotto/tree/main/nascosto">all the code</a>, under the MIT licence. This page plays finished recordings; unlike the watermark page, it doesn't run the decoder in your browser.</p>
+  </section>
+
+  <footer><p>Nascosto was Jeff's idea (AG7EW), with part of the credit to Tyler. Voices: LibriSpeech dev-clean speakers 251 and 3536 (CC BY 4.0). Recognizer at the sender: NVIDIA FastConformer (CC BY 4.0). Neural voice: trained on LibriTTS-R (CC BY 4.0), played by Vocos (MIT). The clips and the curve are made by <a href="https://github.com/baitisj/sotto/blob/main/docs/samples/nascosto/render.py"><code>render.py</code></a>. <a href="index.html">sotto main page</a>.</p></footer>
+</main>
+
+<script type="module">
+const DIR = "samples/nascosto/";
+const VOICES = [
+  { id: "libri_251_m", label: "Man" },
+  { id: "libri_3536_f", label: "Woman" },
+];
+const HEAR = [
+  { id: "received", label: "Ordinary radio", cls: "ord" },
+  { id: "decoded", label: "Nascosto receiver", cls: "nas" },
+  { id: "sent", label: "As sent", cls: "" },
+  { id: "original", label: "Original voice", cls: "" },
+];
+const $ = id => document.getElementById(id);
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+const dB = v => String(v).replace("-", "\u2212");
+const pct = v => Math.round(v) + "%";
+
+let data = null, voice = VOICES[0].id, level = -9, hear = "received";
+let ac = null, node = null, t0 = 0, at = 0, buf = null, lanes = null, load = 0, raf = 0;
+const cache = new Map();
+
+// ---------------------------------------------------------------- what bits are needed (static)
+function need(id, rows, goal, max) {
+  for (const [name, v, cls] of rows) {
+    const b = el("div", null, "bar"); b.append(el("span", name), el("b", String(v)));
+    const t = el("div", null, "track"), f = el("div", null, "fill " + cls), m = el("div", null, "mark");
+    f.style.width = 100 * v / max + "%"; m.style.left = 100 * goal / max + "%";
+    t.append(f, m); b.append(t); $(id).append(b);
+  }
+  $(id).append(el("p", `A message needs about ${goal}.`, "cap"));
+}
+need("need-0", [["Phase alone", 19, ""], ["Phase and hiss", 60, "o"]], 32, 64);
+need("need-9", [["Hiss under the voice", 120, ""], ["One-second burst", 850, "o"]], 400, 900);
+
+// ---------------------------------------------------------------- audio
+const upper = () => hear === "decoded" ? "received" : hear;      // the upper picture; the lower one is always the Nascosto receiver
+const file = h => h === "sent" || h === "original" ? `${voice}_${h}` : `${voice}_${level}_${h}`;
+async function get(name) {
+  if (!cache.has(name)) {
+    const r = await fetch(DIR + name + ".mp3");
+    if (!r.ok) throw new Error("can't load " + name);
+    const o = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 16000);
+    cache.set(name, await o.decodeAudioData(await r.arrayBuffer()));
+  }
+  return cache.get(name);
+}
+const now = () => node ? Math.min(at + ac.currentTime - t0, buf.duration) : at;
+function halt() { if (node) { at = now(); node.onended = null; node.stop(); node = null; } cancelAnimationFrame(raf); $("play").textContent = "Play"; }
+function start() {
+  ac ??= new AudioContext(); ac.resume();
+  if (at >= buf.duration - 0.05) at = 0;
+  node = ac.createBufferSource(); node.buffer = buf; node.connect(ac.destination);
+  node.onended = () => { node = null; at = 0; halt(); head(); };
+  t0 = ac.currentTime; node.start(0, at); $("play").textContent = "Pause"; tick();
+}
+function head() { const span = data.sent_s[voice]; $("head").style.left = Math.min(100, 100 * now() / span) + "%"; }
+function tick() { head(); raf = requestAnimationFrame(tick); }
+
+// ---------------------------------------------------------------- spectrogram, 0 to 4 kHz
+const N = 512, win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+function power(x, s, out) {
+  const re = new Float32Array(N), im = new Float32Array(N);
+  for (let i = 0, j = 0; i < N; i++) {
+    re[j] = (x[s + i] || 0) * win[i];
+    let m = N >> 1; while (m >= 1 && j & m) { j ^= m; m >>= 1; } j |= m;
+  }
+  for (let L = 2; L <= N; L <<= 1) for (let k = 0; k < L / 2; k++) {
+    const c = Math.cos(2 * Math.PI * k / L), d = -Math.sin(2 * Math.PI * k / L);
+    for (let a = k; a < N; a += L) {
+      const b = a + L / 2, tr = re[b] * c - im[b] * d, ti = re[b] * d + im[b] * c;
+      re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+    }
+  }
+  for (let k = 0; k < out.length; k++) out[k] = 10 * Math.log10(re[k] * re[k] + im[k] * im[k] + 1e-9);
+}
+const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+function lane(id, b, name) {
+  const cv = $(id), r = cv.getBoundingClientRect(), W = Math.max(1, Math.round(r.width)), K = 128;
+  const x = b.getChannelData(0), len = data.sent_s[voice] * b.sampleRate, col = new Float32Array(K), g = new Float32Array(W * K);
+  for (let i = 0; i < W; i++) { power(x, Math.round(i * len / W - N / 2), col); g.set(col, i * K); }
+  const top = Float32Array.from(g).sort()[Math.floor(0.995 * g.length)], lo = top - 36;
+  const A = rgb(css("--scope")), B = rgb(css("--one")), C = rgb(css("--ink"));
+  const img = new ImageData(W, K);
+  for (let i = 0; i < W; i++) for (let k = 0; k < K; k++) {
+    const v = Math.min(1, Math.max(0, (g[i * K + k] - lo) / (top - lo))) ** 1.6, p = 4 * ((K - 1 - k) * W + i);
+    for (let c = 0; c < 3; c++) img.data[p + c] = v < 0.6 ? A[c] + (B[c] - A[c]) * v / 0.6 : B[c] + (C[c] - B[c]) * (v - 0.6) / 0.4;
+    img.data[p + 3] = 255;
+  }
+  const t = document.createElement("canvas"); t.width = W; t.height = K; t.getContext("2d").putImageData(img, 0, 0);
+  const d = window.devicePixelRatio || 1; cv.width = W * d; cv.height = r.height * d;
+  const q = cv.getContext("2d"); q.drawImage(t, 0, 0, cv.width, cv.height);
+  q.scale(d, d);
+  const tag = (s, x, y, font) => {
+    q.font = font + css("--sans"); q.fillStyle = css("--panel"); q.globalAlpha = 0.9; q.fillRect(x, y - 15, q.measureText(s).width + 10, 21);
+    q.globalAlpha = 1; q.fillStyle = css("--ink"); q.fillText(s, x + 5, y);
+  };
+  tag(name, 6, 21, "600 14px "); tag("2 kHz", 6, r.height / 2 + 5, "13px ");
+}
+function draw() { if (lanes) { lane("spec-a", lanes[0], HEAR.find(h => h.id === upper()).label); lane("spec-b", lanes[1], "Nascosto receiver"); head(); } }
+
+// ---------------------------------------------------------------- console
+function buttons(id, items, cur, pick) {
+  $(id).replaceChildren(...items.map(it => {
+    const b = el("button", it.label, it.cls); b.type = "button"; b.setAttribute("aria-pressed", it.id === cur()); b.onclick = () => { pick(it.id); show(); }; return b;
+  }));
+}
+function copies() {
+  const r = data.listen.find(q => q.clip === voice && q.db === level);
+  const fill = (id, wrong, text, none) => {
+    const c = $(id); c.querySelector("b").textContent = `${Math.min(r.words, wrong)} of ${r.words} words wrong`;
+    const t = c.querySelector(".text"); t.textContent = text || none; t.classList.toggle("miss", !text);
+  };
+  fill("c-plain", r.errors_plain, r.text_plain, "The recognizer found no words.");
+  fill("c-nas", r.errors_decoded, r.whole ? r.text_decoded : "", "The message didn't arrive, so this receiver plays the plain signal.");
+  $("c-plain").classList.toggle("on", hear === "received"); $("c-nas").classList.toggle("on", hear === "decoded");
+}
+async function show() {
+  buttons("voices", VOICES, () => voice, v => { voice = v; });
+  buttons("levels", data.levels.map(v => ({ id: v, label: dB(v) })), () => level, v => { level = v; if (hear !== "decoded") hear = "received"; });
+  buttons("hear", HEAR, () => hear, v => { hear = v; });
+  copies();
+  const mine = ++load, going = !!node; halt(); $("play").disabled = true; $("status").textContent = "Loading the clip…";
+  try {
+    const two = await Promise.all([get(file(upper())), get(file("decoded"))]); if (mine !== load) return;
+    lanes = two; buf = two[hear === "decoded" ? 1 : 0]; at = Math.min(at, buf.duration); $("play").disabled = false; $("status").textContent = `${HEAR.find(h => h.id === hear).label}${/sent|orig/.test(hear) ? "" : `, voice at ${dB(level)} dB`}. Click the picture to jump.`;
+    draw(); if (going) start();
+  } catch (e) { if (mine === load) $("status").textContent = "The clip didn't load. Try reloading the page."; }
+}
+$("play").onclick = () => node ? halt() : start();
+$("scope").onclick = e => {
+  if (!buf) return;
+  const r = $("scope").getBoundingClientRect(), on = !!node; halt(); at = Math.min(buf.duration - 0.1, (e.clientX - r.left) / r.width * data.sent_s[voice]); if (on) start(); else head();
+};
+
+// ---------------------------------------------------------------- curve
+const NAMES = [
+  { text: "ordinary radio", db: -4.6, at: 93, dx: -10, anchor: "end" },
+  { text: "Nascosto with the burst", db: -9, at: 14, anchor: "middle" },
+  { text: "without the burst", db: -5, at: 44, dx: 12, anchor: "start" },
+];
+const NS = "http://www.w3.org/2000/svg";
+function chart() {
+  const svg = document.querySelector("#chart svg"), tip = document.querySelector("#chart .tip"), W = svg.clientWidth, H = 320, L = 42, R = 14, T = 14, B = 46;
+  const burst = data.curve.filter(c => c.burst_s).sort((a, b) => b.db - a.db), bare = data.curve.filter(c => !c.burst_s).sort((a, b) => b.db - a.db);
+  const dbs = [...new Set(data.curve.map(c => c.db))].sort((a, b) => b - a), hi = dbs[0], lo = dbs.at(-1);
+  const X = d => L + (hi - d) / (hi - lo) * (W - L - R), Y = v => T + (1 - v / 100) * (H - T - B);
+  const mk = (t, a, s) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (s != null) e.textContent = s; svg.append(e); return e; };
+  svg.replaceChildren(); svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  for (const v of [0, 25, 50, 75, 100]) { mk("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--rule)" }); mk("text", { x: L - 8, y: Y(v) + 4, "text-anchor": "end" }, v + "%"); }
+  for (const d of dbs) mk("text", { x: X(d), y: H - B + 20, "text-anchor": "middle" }, dB(d));
+  mk("text", { x: (L + W - R) / 2, y: H - 6, "text-anchor": "middle" }, "voice over noise, dB (weaker to the right)");
+  const plain = dbs.map(d => burst.find(c => c.db === d) || bare.find(c => c.db === d));
+  const line = (s, k, color, dash) => {
+    mk("path", { d: s.map((c, i) => (i ? "L" : "M") + X(c.db) + " " + Y(Math.min(100, c[k]))).join(""), fill: "none", stroke: color, "stroke-width": 2, "stroke-dasharray": dash || "none" });
+    for (const c of s) mk("circle", { cx: X(c.db), cy: Y(Math.min(100, c[k])), r: 4, fill: color, stroke: "var(--panel)", "stroke-width": 2 });
+  };
+  line(plain, "wrong_plain", "var(--zero)"); line(bare, "wrong_decoded", "var(--one)", "5 4"); line(burst, "wrong_decoded", "var(--one)");
+  const halo = { stroke: "var(--panel)", "stroke-width": 4, "paint-order": "stroke", class: "name" };
+  for (const n of NAMES) mk("text", { ...halo, x: X(n.db) + (n.dx || 0), y: Y(n.at), "text-anchor": n.anchor }, n.text);
+  const cross = mk("line", { y1: T, y2: H - B, stroke: "var(--muted)", visibility: "hidden" });
+  svg.onpointermove = e => {
+    const x = e.clientX - svg.getBoundingClientRect().left, d = dbs.reduce((a, b) => Math.abs(X(b) - x) < Math.abs(X(a) - x) ? b : a);
+    cross.setAttribute("x1", X(d)); cross.setAttribute("x2", X(d)); cross.setAttribute("visibility", "visible");
+    const p = plain.find(c => c.db === d), b = burst.find(c => c.db === d), n = bare.find(c => c.db === d);
+    const rowOf = (v, name, color, dash) => { const r = el("div"), i = el("i"); i.style.borderColor = color; if (dash) i.style.borderTopStyle = "dashed"; r.append(i, el("b", pct(v)), " " + name); return r; };
+    tip.replaceChildren(el("div", dB(d) + " dB, words wrong"), rowOf(p.wrong_plain, "ordinary radio", "var(--zero)"));
+    if (b) tip.append(rowOf(b.wrong_decoded, `with the burst, ${b.whole} of ${b.messages} whole`, "var(--one)"));
+    if (n) tip.append(rowOf(n.wrong_decoded, `without, ${n.whole} of ${n.messages} whole`, "var(--one)", true));
+    tip.hidden = false; const w = tip.offsetWidth; tip.style.left = Math.max(0, Math.min(W - w, X(d) > W / 2 ? X(d) - w - 12 : X(d) + 12)) + "px";
+  };
+  svg.onpointerleave = () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); };
+}
+function numbers() {
+  const t = $("numbers"), h = el("tr"); for (const s of ["dB", "Ordinary radio, words wrong", "Nascosto with burst", "Whole messages", "Nascosto without", "Whole messages"]) h.append(el("th", s));
+  const head = el("thead"), body = el("tbody"); head.append(h);
+  for (const d of [...new Set(data.curve.map(c => c.db))].sort((a, b) => b - a)) {
+    const b = data.curve.find(c => c.burst_s && c.db === d), n = data.curve.find(c => !c.burst_s && c.db === d), r = el("tr");
+    for (const s of [dB(d), pct((b || n).wrong_plain), b ? pct(b.wrong_decoded) : "", b ? `${b.whole} of ${b.messages}` : "", n ? pct(n.wrong_decoded) : "", n ? `${n.whole} of ${n.messages}` : ""]) r.append(el("td", s));
+    body.append(r);
+  }
+  t.replaceChildren(head, body);
+}
+
+try {
+  data = await (await fetch(DIR + "page.json")).json();
+  numbers(); chart(); show();
+  let w = innerWidth, tm = 0;
+  const redraw = () => { clearTimeout(tm); tm = setTimeout(() => { chart(); draw(); }, 120); };
+  addEventListener("resize", () => { if (innerWidth !== w) { w = innerWidth; redraw(); } });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", redraw);
+  new MutationObserver(redraw).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+} catch (e) { $("status").textContent = "The recordings didn't load. Try reloading the page."; }
+</script>
+</body>
+</html>
