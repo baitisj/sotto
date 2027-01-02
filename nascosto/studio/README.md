@@ -49,12 +49,14 @@ Phonemes come from one of:
 
 ## The neural voice
 
-Press `Get the voice` beside step 4a once. It downloads the [neural voice](../c6_neural/README.md) from
-[sotto's release](https://github.com/baitisj/sotto/releases/tag/nascosto-voice-2) (105 MB, checked against pinned
-SHA-256s) and, if this Python lacks it, `onnxruntime` (needs pip), into `~/.local/share/nascosto-studio/`. From then on
-Decode speaks with it: it makes the voice from the received audio and the hidden words together, so it sounds like the
-talker. Untick "Decode with the neural voice" in the Codec tab to compare with C6's own synthesizer. If you have the
-files already, set `NASCOSTO_VOICE` to their folder.
+Decode speaks with the [neural voice](../c6_neural/README.md): it makes the voice from the received audio and the words
+together, so it sounds like the talker. Nothing is downloaded. Its networks are in the checkout, in 4 bits
+(`docs/nascosto-voice.bin`, 15.6 MB), and run in [plain C](../c/README.md), about 2 s for 12 s of speech. The C is compiled the
+first time Decode needs it, in about 6 s, into `~/.cache/nascosto/`, so this needs a C compiler (gcc or clang). Without one,
+C6's own synthesizer speaks. Untick "Decode with the neural voice" in the Codec tab to compare the two.
+
+Earlier versions downloaded 105 MB for this. `~/.local/share/nascosto-studio/models/nascosto-voice-1` and
+`nascosto-voice-2` there are no longer used and can be deleted.
 
 Decoding takes about 1.3 s of CPU a second of audio and runs in the background.
 
@@ -101,7 +103,7 @@ lets it take PTT commands).
 
 ## Install
 
-On Arch (hamlet): `pacman -S pyside6 python-numpy python-scipy python-soundfile pipewire hamlib`,
+On Arch (hamlet): `pacman -S gcc pyside6 python-numpy python-scipy python-soundfile pipewire hamlib`,
 or a virtual environment with `pip install -r nascosto/studio/requirements.txt`. Settings live in
 `~/.config/nascosto-studio/settings.json`.
 
@@ -113,7 +115,6 @@ or a virtual environment with `pip install -r nascosto/studio/requirements.txt`.
 | `codec.py` | `PipelineCodec`, `StandInCodec`, `PassthroughCodec` |
 | `audio/` | `pipewire.py`, `loopback.py`, `sounddev.py` behind one interface (`base.py`), all 16 kHz mono float32 |
 | `recognizer.py` | Downloads C1's recognizer |
-| `voice.py` | Downloads the neural voice |
 | `ptt.py` | `NullPtt`, `RigctlNetPtt` and the band guard |
 | `config.py`, `take.py` | Settings and takes |
 | `gui/` | The PySide6 window, waveform view and the button that fills |

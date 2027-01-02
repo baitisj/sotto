@@ -130,6 +130,8 @@ int nasc_voice_set(const void *file, int bytes);
 /* The received audio (without the burst) and the words in it -> the voice again, peak 0.6; df: how far off tune.
  * Returns the number of phonemes said, or -1 */
 int nasc_speak(const double *pcm, int n, double df, const char *text, double *out, nasc_progress tell);
+/* The same from SottoTTS symbols, as nasc_text_sounds() gives them; needs no word tables */
+int nasc_speak_sounds(const double *pcm, int n, double df, const uint8_t *ids, int n_ids, double *out, nasc_progress tell);
 
 /* ---- nasc_chan.c ---- */
 /* fading: 0 none, 1 good, 2 moderate, 3 poor. level_n: snr_db counts from the first level_n samples (0: all) */

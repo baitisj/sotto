@@ -19,7 +19,9 @@ from typing import Any, Callable, Sequence
 
 import numpy as np
 
-from . import SAMPLE_RATE_HZ, voice as V
+from nascosto.c6_neural import plain
+
+from . import SAMPLE_RATE_HZ
 from .recognizer import use_packages
 
 SLOT = 512
@@ -108,7 +110,7 @@ class PipelineCodec:
     name = "pipeline"
 
     def __init__(self, phonemes: str = "text", text: str = "", c1_model_dir: str = "",
-                 carriers: str = "both", prep: bool = True, voice_dir: str | None = None,
+                 carriers: str = "both", prep: bool = True, neural: bool = False,
                  burst_s: int = 0):
         if not pipeline_available():
             raise CodecError("nascosto.pipeline has no transmit/receive yet")
@@ -124,14 +126,15 @@ class PipelineCodec:
         self.cfg = cfg_cls(carriers=carriers, **kw) if cfg_cls is not None else None
         self.words_codec = self.cfg.codec() if self.cfg is not None else None
         self._frontend = None
-        self.voice_dir, self._voice = voice_dir, None       # the neural voice; None: C6's own synthesizer
+        self.neural, self._voice = neural, None             # without the neural voice: C6's own synthesizer
 
     def voice(self, progress: Progress = None):
-        if self._voice is None and self.voice_dir:
-            from nascosto.c6_neural import NeuralVoice
-            use_packages()
+        if self._voice is None and self.neural:
             _say(progress, "loading the neural voice")
-            self._voice = NeuralVoice(self.voice_dir)
+            try:
+                self._voice = plain.PlainVoice()
+            except plain.PlainVoiceError as e:
+                raise CodecError(f"{e}. Or untick 'Decode with the neural voice' in the Codec tab") from e
         return self._voice
 
     def frontend(self, progress: Progress = None):
@@ -436,7 +439,7 @@ def make_codec(cs) -> Any:
         kind = "pipeline" if pipeline_available() and cs.phonemes != "pattern" else "standin"
     if kind == "pipeline":
         return PipelineCodec(cs.phonemes, cs.text, cs.c1_model_dir, prep=cs.prep, burst_s=cs.burst_s,
-                             voice_dir=V.voice_dir() if cs.neural and V.ready() else None)
+                             neural=cs.neural and plain.available())
     if kind == "standin":
         return StandInCodec(cs.phonemes, cs.text, cs.c1_model_dir, cs.synth)
     if kind == "passthrough":

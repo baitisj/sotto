@@ -53,7 +53,7 @@ class CodecSettings:
     c1_model_dir: str = ""               # folder of C1's model for phonemes="c1"
     prep: bool = True                    # compress and level the voice before marking (pipeline/voice_prep.py)
     burst_s: int = 0                     # seconds of full-power hiss after the voice for each packet, for very weak signals: 0, 1 or 2
-    neural: bool = True                  # rebuild it with the neural voice, once it has been fetched (voice.py)
+    neural: bool = True                  # rebuild it with the neural voice (c6_neural/plain.py)
     synth: bool = True                   # run C6 on receive (slowest step)
 
 

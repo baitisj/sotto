@@ -102,24 +102,43 @@ def test_burst_is_off_until_asked_for():
     assert K.make_codec(CodecSettings(kind="auto", text="hello", burst_s=1)).cfg.burst_s == 1
 
 
-def test_neural_voice_speaks_once_it_is_here(fake_pipeline, monkeypatch):
-    from nascosto import c6_neural
-    from nascosto.studio import voice as V
-    cs = CodecSettings(kind="auto", text="hello")
-    c = K.make_codec(cs)
+def test_neural_voice_speaks_unless_switched_off(fake_pipeline, monkeypatch):
+    from nascosto.c6_neural import plain
+    made = []
+    monkeypatch.setattr(plain, "available", lambda: True)
+    monkeypatch.setattr(plain, "PlainVoice", lambda: made.append("voice") or made)
+    c = K.make_codec(CodecSettings(kind="auto", text="hello"))
+    assert not made                                                     # nothing is compiled before it's needed
+    assert c.decode(speechlike()).info["voice"] == "neural"
+    c.decode(speechlike())
+    assert fake_pipeline["receive"]["voice"] is made and len(made) == 1     # loaded once
+
+    c = K.make_codec(CodecSettings(kind="auto", text="hello", neural=False))
     assert c.voice() is None and c.decode(speechlike()).info["voice"] == "synthesizer"
     assert fake_pipeline["receive"].get("voice") is None
 
-    monkeypatch.setattr(V, "ready", lambda: True)
-    monkeypatch.setattr(V, "voice_dir", lambda: "/voice")
-    monkeypatch.setattr(c6_neural, "NeuralVoice", lambda folder: ["loaded", folder])
-    c = K.make_codec(cs)
-    assert c.decode(speechlike()).info["voice"] == "neural"
-    first = fake_pipeline["receive"]["voice"]
-    c.decode(speechlike())
-    assert first == ["loaded", "/voice"] and fake_pipeline["receive"]["voice"] is first      # loaded once
-    assert K.make_codec(CodecSettings(kind="auto", text="hello", neural=False)).voice() is None
 
+def test_without_a_compiler_the_synthesizer_speaks(fake_pipeline, monkeypatch):
+    from nascosto.c6_neural import plain
+    monkeypatch.setattr(plain, "available", lambda: False)
+    assert K.make_codec(CodecSettings(kind="auto", text="hello")).decode(speechlike()).info["voice"] == "synthesizer"
+
+
+def test_a_voice_that_does_not_compile_says_what_to_do(fake_pipeline, monkeypatch):
+    from nascosto.c6_neural import plain
+
+    def broken():
+        raise plain.PlainVoiceError("cc could not compile the neural voice: no")
+    monkeypatch.setattr(plain, "available", lambda: True)
+    monkeypatch.setattr(plain, "PlainVoice", broken)
+    with pytest.raises(K.CodecError, match="could not compile .* untick"):
+        K.make_codec(CodecSettings(kind="auto", text="hello")).decode(speechlike())
+
+
+def test_the_real_neural_voice():
+    from nascosto.c6_neural import PlainVoice
+    y = PlainVoice().speak(speechlike(), [])
+    assert y.dtype == np.float32 and len(y) == len(speechlike()) and np.abs(y).max() == pytest.approx(0.6)
 
 def test_auto_takes_standin_for_the_pattern(fake_pipeline):
     assert isinstance(K.make_codec(CodecSettings(kind="auto", phonemes="pattern")), K.StandInCodec)

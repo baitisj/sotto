@@ -1,6 +1,7 @@
 # Nascosto Studio (nascosto/studio/, README.md there): the desktop app's core, its codecs and its
 # PySide6 window, offscreen. Python only (numpy, scipy, soundfile, PySide6) plus Hamlib's rigctld
-# for a push-to-talk check against the dummy rig; nothing here builds the codec. It runs when the
+# for a push-to-talk check against the dummy rig, and cc, which the app compiles the neural voice's C with
+# (nascosto/c, on c/kissfft); nothing here builds the codec. It runs when the
 # app changes, or what it calls: the pipeline's transmit/receive, the neural voice, the contracts and C4's channel
 # (the loopback), and what its tests read: SottoTTS's symbol table and the corpus clips.
 # nascosto.yml leaves nascosto/studio/ out. One path per line.
@@ -15,6 +16,10 @@ on:
       - 'nascosto/contracts/**'
       - 'nascosto/c4_channel/**'
       - 'tts/**'
+      - 'nascosto/c/*.c'
+      - 'nascosto/c/*.h'
+      - 'c/kissfft/**'
+      - 'docs/nascosto-voice.bin'
       - 'docs/samples/v38/**'
       - '.github/workflows/nascosto-studio.yml'
   pull_request:
@@ -25,6 +30,10 @@ on:
       - 'nascosto/contracts/**'
       - 'nascosto/c4_channel/**'
       - 'tts/**'
+      - 'nascosto/c/*.c'
+      - 'nascosto/c/*.h'
+      - 'c/kissfft/**'
+      - 'docs/nascosto-voice.bin'
       - 'docs/samples/v38/**'
       - '.github/workflows/nascosto-studio.yml'
 
