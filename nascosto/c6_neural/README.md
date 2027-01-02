@@ -68,7 +68,10 @@ Eight test clips, one set of noise, the messages delivered whole, from the real 
 
 Our two learned from [LibriTTS-R](https://huggingface.co/datasets/mythicinfinity/libritts_r) (CC BY 4.0, Koizumi et al.,
 2023: LibriVox readings, cleaned up by Google), sent through C3's hiss and C4's channel with random noise, fading, filters
-and levelling. The talkers of the eight test clips were left out. They run with onnxruntime.
+and levelling. The talkers of the eight test clips were left out. They run with onnxruntime. `NeuralVoice(folder)` runs them.
+
+`PlainVoice()` is the same voice with nothing to download: the networks in 4 bits (`docs/nascosto-voice.bin`, 15.6 MB), run by
+[plain C](../c/README.md) that it compiles on first use. Nascosto Studio speaks with this one.
 
 ## Training again
 

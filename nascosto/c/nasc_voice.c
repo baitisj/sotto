@@ -322,13 +322,10 @@ static float *features(const double *x, int m, int n) {
 
 typedef struct { int id; float mark[MARKS]; int from, to; } phone;
 
-/* phonemes of the text: marks go to the phoneme they belong to */
-static int phones(const char *text, phone **out) {
-  int cap = 64 + 64 * (int)strlen(text), n = 0;
-  uint8_t *ids = malloc(cap);
-  phone *p = ids ? calloc(cap, sizeof *p) : 0;
+/* SottoTTS symbols -> what is really said: marks go to the phoneme they belong to */
+static int phones(const uint8_t *ids, int m, phone *p) {
   float mark[MARKS] = {0};
-  int m = p ? nasc_text_sounds(text, ids, cap) : -1;
+  int n = 0;
   for (int i = 0; i < m; i++) {
     int s = ids[i];
     if (s < 10 || s >= 60) mark[3] = 1;
@@ -340,9 +337,7 @@ static int phones(const char *text, phone **out) {
       memset(mark, 0, sizeof mark);
     }
   }
-  free(ids);
-  *out = p;
-  return m < 0 ? -1 : n;
+  return n;
 }
 
 static void pause_(double *best, const double *silent, int n, double cost, int *since) {
@@ -522,12 +517,13 @@ out:
   return y;
 }
 
-int nasc_speak(const double *pcm, int n, double df, const char *text, double *out, nasc_progress say) {
-  phone *p = 0;
+int nasc_speak_sounds(const double *pcm, int n, double df, const uint8_t *ids, int n_ids, double *out, nasc_progress say) {
+  phone *p = calloc((size_t)(n_ids > 0 ? n_ids : 0) + 1, sizeof *p);
   double *x = 0, *y = 0, *z = 0, top = 1e-3;
   float *audio = 0, *mel = 0;
   int ok = -1, m = 0, len = 0, k;
-  if (net.ready != 1 || n < NASC_SR / 4 || (k = phones(text, &p)) < 0) goto out;
+  if (!p || net.ready != 1 || n < NASC_SR / 4) goto out;
+  k = phones(ids, n_ids, p);
   if (!(x = tuned(pcm, n, df, &m))) goto out;
   int frames = 1 + m / HOP;
   teller = &say;
@@ -543,4 +539,13 @@ out:
   teller = 0;
   free(p); free(x); free(y); free(z); free(audio); free(mel);
   return ok;
+}
+
+int nasc_speak(const double *pcm, int n, double df, const char *text, double *out, nasc_progress say) {
+  int cap = 64 + 64 * (int)strlen(text), m;
+  uint8_t *ids = malloc(cap);
+  m = ids ? nasc_text_sounds(text, ids, cap) : -1;
+  if (m >= 0) m = nasc_speak_sounds(pcm, n, df, ids, m, out, say);
+  free(ids);
+  return m;
 }

@@ -315,31 +315,12 @@ def test_burst_choice(win):
     assert win.session.settings.codec.burst_s == 0
 
 
-def test_get_the_voice(app, win, monkeypatch):
-    from nascosto.studio import voice as V
-    assert win.voice_btn.isVisibleTo(win) and win.voice_btn.text() == "Get the voice"
-    stopped, here = [], []
-
-    def slow(progress, cancel):
-        progress("downloading the voice, 5%")
-        cancel.wait(5)
-        stopped.append(True)
-        raise V.R.Cancelled
-    monkeypatch.setattr(V, "get_voice", slow)
-    win.voice_btn.click()
-    assert wait_for(app, lambda: "5%" in win.rows["synth"].info.text())
-    assert win.voice_btn.text() == "Cancel download"
-    win.voice_btn.click()
-    assert wait_for(app, lambda: "voice" not in win.busy) and stopped
-    assert "cancelled" in win.rows["synth"].info.text()
-
-    monkeypatch.setattr(V, "get_voice", lambda progress, cancel: here.append(1) or "/voice")
-    monkeypatch.setattr(V, "ready", lambda: bool(here))
+def test_neural_voice_switch(win):
+    assert win.neural_box.isEnabled() and win.neural_box.isChecked()
     win.neural_box.setChecked(False)
-    win.voice_btn.click()
-    assert wait_for(app, lambda: "voice" not in win.busy)
-    assert not win.voice_btn.isVisibleTo(win) and win.session.settings.codec.neural
-    assert "ready" in win.rows["synth"].info.text()
+    assert win.session.settings.codec.neural is False
+    win.neural_box.setChecked(True)
+    assert win.session.settings.codec.neural is True
 
 
 def test_synthesizer_and_boosted_are_separate_takes(app, win, monkeypatch):
